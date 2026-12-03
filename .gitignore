@@ -58,3 +58,7 @@ results/
 
 # Jeux de test générés par script/generer_datasets_test.py (fichiers > 5 Mo)
 dataset_test/
+
+# Environnement virtuel du projet et fichiers temporaires Jupyter
+automl_env/
+.ipynb_checkpoints/

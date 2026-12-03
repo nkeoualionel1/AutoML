@@ -108,7 +108,7 @@ Lors de l'évaluation automatique, il y a **deux appels séparés dans le temps*
 2. **Moment 2 (`automl.predict(test_dir)`)** : le code lit un nouveau fichier `test.data` (sans `.solution`) pour reconstruire une matrice `X_test` et l'envoyer dans `model.predict(X_test)`.
 
 **Sans `MetaFeatures`, deux pièges critiques casseraient le pipeline au Moment 2 :**
-- **Piège 1 (Dimensions manquantes en format creux) :** Dans un fichier creux `indice:valeur`, les valeurs nulles ne sont pas écrites. Si le jeu de test secret contient peu de lignes et que l'indice maximal observé dans le fichier est `58 400` au lieu de `61 188`, un lecteur naïf construirait `X_test` avec seulement `58 400` colonnes, provoquant un crash immédiat (`ValueError: shape mismatch`).
+- **Piège 1 (Dimensions manquantes en format creux) :** Dans un fichier creux 1`indice:valeur`, les valeurs nulles ne sont pas écrites. Si le jeu de test secret contient peu de lignes et que l'indice maximal observé dans le fichier est `58 400` au lieu de `61 188`, un lecteur naïf construirait `X_test` avec seulement `58 400` colonnes, provoquant un crash immédiat (`ValueError: shape mismatch`).
 - **Piège 2 (Incohérence d'encodage et d'indexation) :** Si une colonne dense contient du texte (`"Bleu" -> 0`, `"Rouge" -> 1`) et que le test ne contient que `"Rouge"`, un lecteur sans mémoire attribuerait `0` à `"Rouge"`, inversant la prédiction en silence. De même, si les premières colonnes d'un test creux sont nulles, l'offset (`0-based` vs `1-based`) pourrait être mal réinféré.
 
 **Rôle de chaque attribut mémorisé dans `MetaFeatures` :**
