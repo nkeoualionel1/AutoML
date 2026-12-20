@@ -27,7 +27,7 @@ import numpy as np
 import scipy.sparse as sp
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.stdout.reconfigure(encoding="utf-8")  # affichage des ✅ / ❌ sous Windows
+sys.stdout.reconfigure(encoding="utf-8")  # affichage des V / X sous Windows
 import automl  # noqa: E402
 from automl.data import load_dataset  # noqa: E402
 from automl.preprocessing import MAX_DENSE_FEATURES  # noqa: E402
@@ -35,7 +35,7 @@ from automl.preprocessing import MAX_DENSE_FEATURES  # noqa: E402
 
 def check(results, ok, message):
     results.append(bool(ok))
-    print(("    ✅ " if ok else "    ❌ ") + message)
+    print(("    V " if ok else "    X ") + message)
 
 
 def check_matrix(results, Xt, X_raw, label):
@@ -118,7 +118,7 @@ def main():
 
     print("\n" + "=" * 50 + "\nBILAN")
     for name, ok in summary.items():
-        print(f"  {'✅' if ok else '❌'} {name}")
+        print(f"  {'V' if ok else 'X'} {name}")
     print(f"{sum(summary.values())}/{len(summary)} jeux OK")
     sys.exit(0 if all(summary.values()) else 1)
 
