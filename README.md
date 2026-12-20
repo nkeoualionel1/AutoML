@@ -7,7 +7,7 @@ Projet AAG (Méthodologie IA et méthodes classiques) – M1 Informatique parcou
 
 ---
 
-## Le projet en 30 secondes
+## Le projet
 
 Une bibliothèque AutoML écrite **uniquement avec scikit-learn** (et Optuna). On lui donne un dossier de données, sans rien lui dire, et elle :
 
@@ -30,7 +30,7 @@ preds = automl.predict("dossier_de_test")  # même forme que le fichier .solutio
 
 ---
 
-## 1. Installation (à faire avant la présentation)
+## 1. Installation
 
 Toutes les commandes se lancent depuis la racine du projet, le dossier qui contient `pyproject.toml`.
 
@@ -74,16 +74,15 @@ Copier les 6 jeux (`data_A` … `data_F`) dans un dossier `dataset/` à la racin
 
 ## 2. Démonstration
 
-Quatre commandes
+Quatre commandes essentielle
 
-| # | Question du jury | Commande | Résultat attendu | Durée |
+| # | Interrogation | Commande | Résultat attendu | Durée |
 | --- | --- | --- | --- | --- |
 | 1 | « Est-ce que le code fonctionne ? » | `python -m pytest tests` | `34 passed` | ~2 min |
 | 2 | « Les données sont-elles bien préparées ? » | `python scripts/check_preprocessing.py --folder dataset` | `6/6 jeux OK` | ~1 min |
 | 3 | « Quel modèle est choisi, et avec quel score ? » | `python scripts/evaluate_models.py data_E --budget 60` | tableau des modèles, modèle retenu, score de test | ~30 s |
 | 4 | « Et avec l'interface du sujet ? » | `python -c "import automl; automl.fit('dataset/data_E'); automl.eval()"` | métriques `valid_*` et `test_*` | jusqu'à 10 min |
 
-Conseil : lancez la commande 1 en début de présentation, elle tourne pendant que vous expliquez le projet.
 
 La commande 4 utilise le budget par défaut (600 s). Pour la démonstration, fixez d'abord un budget plus court, valable pour tout le terminal :
 
@@ -109,9 +108,9 @@ La commande 4 utilise le budget par défaut (600 s). Pour la démonstration, fix
   fit total : 25.4 s
 ```
 
-Comment l'expliquer, ligne par ligne :
+Explication ligne par ligne :
 
-| Lignes | Ce qu'il faut dire |
+| Lignes | Role |
 | --- | --- |
 | `logistic_regression`, `random_forest`, `hist_gradient_boosting` | **Phase 1** : chaque modèle avec ses réglages par défaut. Le modèle linéaire est presque au hasard (0,56) : le problème n'est pas linéaire. |
 | `… (optuna #N)` | **Phase 2** : Optuna essaie d'autres hyperparamètres du boosting. L'essai n° 1 passe de 0,819 à 0,834. |
@@ -131,7 +130,7 @@ python -m pytest tests -v                                                # le d�
 
 `check_preprocessing.py` sans option utilise `test_datasets/`, à créer une fois avec `python scripts/generate_test_datasets.py` (accès Internet nécessaire, à ne pas lancer sur Skinner).
 
-Prédire sur un dossier de test **sans** `.solution`, comme le fera l'évaluateur :
+Prédire sur un dossier de test **sans** `.solution` :
 
 ```powershell
 python -c "import automl; automl.fit('test_datasets/trap_nan_in_test/train'); print(automl.predict('test_datasets/trap_nan_in_test/test').shape)"
