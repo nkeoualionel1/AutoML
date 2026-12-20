@@ -21,11 +21,10 @@ import time
 import numpy as np
 import optuna
 from sklearn.compose import TransformedTargetRegressor
-from sklearn.linear_model import LogisticRegression
 
 from automl import AutoML
 from automl.inspection import detect_task, inspect_data
-from automl.models import Candidate, DataShape, forest_cost, get_candidates, rows_within
+from automl.models import Candidate, DataShape, forest_cost, get_candidates, make_logistic, rows_within
 from automl.selection import AveragingEnsemble
 
 
@@ -112,7 +111,7 @@ def test_averaging_ensemble_returns_class_indices():
     X = rng.randn(300, 4)
     y = np.argmax(X[:, :3], axis=1)  # 3 classes, encodées 0..2
     task = detect_task(np.eye(3)[y])
-    ens = AveragingEnsemble([LogisticRegression(C=c) for c in (0.1, 1.0, 10.0)], task).fit(X, y)
+    ens = AveragingEnsemble([make_logistic(C=c) for c in (0.1, 1.0, 10.0)], task).fit(X, y)
     pred = ens.predict(X)
     assert pred.shape == (300,) and set(np.unique(pred)) <= {0, 1, 2}
     assert np.mean(pred == y) > 0.8

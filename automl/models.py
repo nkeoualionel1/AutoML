@@ -15,6 +15,7 @@ Les « gains rapides » sont appliqués ici selon le profil des données :
   de régression positive est asymétrique.
 """
 
+import inspect
 import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
@@ -96,6 +97,21 @@ def boosting_cost(s: DataShape, n: int, p: Params) -> float:
     leaves = math.sqrt(p.get("max_leaf_nodes", 31) / 31)
     return SAFETY * (OVERHEAD + 6e-8 * p["max_iter"] * s.n_classes * s.n_outputs
                      * n * s.d * leaves / s.n_jobs)
+
+
+_LOGISTIC_HAS_ALPHA = "alpha" in inspect.signature(LogisticRegression).parameters
+
+
+def make_logistic(C: float = 1.0, **kwargs) -> LogisticRegression:
+    """Régression logistique compatible avec toutes les versions de scikit-learn.
+
+    Depuis scikit-learn 1.10, `C` est déprécié au profit de `alpha = 1 / C`
+    (même modèle, mêmes résultats). On garde `C` comme nom de réglage (Optuna,
+    formules de coût) et on le traduit selon la version installée.
+    """
+    if _LOGISTIC_HAS_ALPHA:
+        return LogisticRegression(alpha=1.0 / C, **kwargs)
+    return LogisticRegression(C=C, **kwargs)
 
 
 def no_space(trial, shape: DataShape) -> Params:
@@ -247,7 +263,7 @@ def get_candidates(profile: DataProfile, n_jobs: int) -> List[Candidate]:
                 Candidate("linear_svc", lambda p: LinearSVC(random_state=rs, **p),
                           linear_cost(6e-8, per_class=True), {"C": 0.5},
                           cw(_space_C(1e-2, 10.0)), has_proba=False, wrap=wrap),
-                Candidate("logistic_regression", lambda p: LogisticRegression(max_iter=300, random_state=rs, **p),
+                Candidate("logistic_regression", lambda p: make_logistic(max_iter=300, random_state=rs, **p),
                           linear_cost(1.5e-5), {"C": 4.0}, cw(_space_C(1e-1, 100.0)), wrap=wrap),
             ]
             if profile.nonnegative_integer:  # Naive Bayes exige des valeurs >= 0
@@ -256,7 +272,7 @@ def get_candidates(profile: DataProfile, n_jobs: int) -> List[Candidate]:
                                        _space_alpha(1e-2, 3.0), wrap=wrap))
             return cands
         return [
-            Candidate("logistic_regression", lambda p: LogisticRegression(max_iter=500, random_state=rs, **p),
+            Candidate("logistic_regression", lambda p: make_logistic(max_iter=500, random_state=rs, **p),
                       linear_cost(2e-7), {"C": 1.0}, cw(_space_C(1e-2, 100.0)), wrap=wrap),
             Candidate("random_forest", lambda p: RandomForestClassifier(n_jobs=n_jobs, random_state=rs, **p),
                       forest_cost, {"n_estimators": 300, "max_features": "sqrt"},
