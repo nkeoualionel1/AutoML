@@ -14,8 +14,11 @@ Deux scores à ne pas confondre :
 Le score est la moyenne accuracy / F1 macro en classification, le R² en régression.
 
 Avec --csv x.csv, un seul fichier : une ligne par modèle essayé (jeu, tâche,
-modèle, score de validation, durée, lignes). La ligne du modèle retenu
-(selected = True) porte aussi son test_score.
+modèle, score de validation, 7 métriques de validation, durée, lignes). La
+ligne du modèle retenu (selected = True) porte aussi son test_score.
+Les 7 métriques sont mesurées sur la validation (là où chaque modèle est noté) :
+accuracy, precision, rappel, f1 en classification ; rmse, rse, mae en régression.
+Une case reste vide quand la métrique ne s'applique pas à la tâche.
 
 Quand l'utiliser :
 - avant / après une modification de automl/models.py ou de la sélection du
@@ -43,6 +46,18 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.stdout.reconfigure(encoding="utf-8")
+
+# Colonnes de métriques du CSV : nom de colonne -> clés possibles dans le leaderboard
+# (en multi-label, l'accuracy est l'accuracy par label : la part de labels bien prédits)
+CSV_METRICS = {
+    "accuracy": ("accuracy", "label_accuracy"),
+    "precision": ("precision_macro",),
+    "rappel": ("recall_macro",),
+    "f1": ("f1_macro",),
+    "rmse": ("rmse",),
+    "rse": ("rse",),
+    "mae": ("mae",),
+}
 
 # Noms courts des métriques détaillées du test (affichage console)
 SHORT_NAMES = {"balanced_accuracy": "bal_acc", "precision_macro": "precision",
@@ -111,6 +126,7 @@ def main():
             rows.append({"dataset": name, "task": m.task.task, "model": r["model"],
                          "selected": selected, "valid_score": round(r["score"], 4),
                          "test_score": round(m.metrics["test_score"], 4) if selected else "",
+                         **csv_metrics(r),
                          "duration_s": round(r["duration_s"], 1), "rows": r["rows"]})
         retained.append((name, m.task.task, m.metrics))
 
@@ -122,6 +138,15 @@ def main():
     if args.csv and rows:
         write_csv(args.csv, rows)
         print(f"\nRésultats enregistrés dans {args.csv}")
+
+
+def csv_metrics(result: dict) -> dict:
+    """Les 7 métriques de validation d'un modèle ; vide si elle ne s'applique pas à la tâche."""
+    out = {}
+    for column, keys in CSV_METRICS.items():
+        value = next((result[k] for k in keys if k in result), None)
+        out[column] = round(value, 4) if isinstance(value, float) else ""
+    return out
 
 
 def test_details(metrics: dict) -> str:

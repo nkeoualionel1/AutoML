@@ -2,204 +2,98 @@
 
 Projet AAG (Méthodologie IA et méthodes classiques) – M1 Informatique parcours IA, Le Mans Université.
 
-Pipeline AutoML qui prépare les données, compare plusieurs modèles scikit-learn sous un budget temps, optimise leurs hyperparamètres avec Optuna, combine les meilleurs et prédit sur des jeux de données inconnus.
+**Équipe :** NKEOUA MBEMBA Lionel Sachat · MOULAI Amine · FARACH Zakaria
+**Enseignants référents :** Aghilas Sini · Théo Mariotte · Nicolas Dugué
 
-## Équipe
+---
 
-- `NKEOUA MBEMBA Lionel Sachat`
-- `AMINE MOULAI`
-- `FARACH Zakaria`
+## Le projet en 30 secondes
 
-**Enseignants référents :** Aghilas Sini, Théo Mariotte, Nicolas Dugué
+Une bibliothèque AutoML écrite **uniquement avec scikit-learn** (et Optuna). On lui donne un dossier de données, sans rien lui dire, et elle :
 
-## Installation
+1. **détecte seule le type de problème** (binaire, multiclasse, one-hot, multi-label, régression) ;
+2. **prépare les données** (valeurs manquantes, catégories, échelles, données creuses) ;
+3. **essaie plusieurs modèles** (régression logistique / Ridge, forêt aléatoire, gradient boosting…) ;
+4. **optimise leurs hyperparamètres** avec Optuna ;
+5. **combine les meilleurs** en un ensemble, s'il fait mieux qu'un modèle seul ;
+6. **prédit** au format exact du fichier `.solution`.
 
-```bash
-pip install .
-```
-
-Installation complète (venv, Windows / Linux / Skinner, tests) : voir le [guide pas à pas](#guide-pas-à-pas--de-linstallation-aux-métriques) plus bas.
-
-## Utilisation
+Le tout **sans dépasser le budget temps** imposé, et de façon **reproductible** : deux exécutions donnent les mêmes prédictions.
 
 ```python
 import automl
 
-automl.fit("/path/to/data")      # charge, inspecte, prétraite, choisit et entraîne le modèle
-automl.eval()                    # affiche et renvoie les métriques (validation + test interne)
-preds = automl.predict("/path/to/test")   # même forme que le fichier .solution
+automl.fit("dataset/data_E")               # entraîne, compare, optimise
+automl.eval()                              # affiche les métriques
+preds = automl.predict("dossier_de_test")  # même forme que le fichier .solution
 ```
-
-Ressources lues à chaque `fit` (variables d'environnement imposées par le sujet) :
-
-| Variable | Rôle | Défaut |
-| --- | --- | --- |
-| `AUTOML_TIME_BUDGET` | temps maximal d'un `fit` (secondes) | 600 |
-| `AUTOML_N_JOBS` | nombre de cœurs (`-1` est ramené à 1) | 1 |
-| `AUTOML_N_TRIALS` | nombre maximal d'essais Optuna, répartis entre les 2 meilleurs modèles (étape 4) | 20 |
-
-### D'où viennent les valeurs de budget ?
-
-**Le sujet ne fixe aucune valeur** : il indique simplement que le budget est transmis par `AUTOML_TIME_BUDGET` et que `fit` doit le respecter. Toutes les valeurs ci-dessous sont **des choix de l'équipe**.
-
-| Valeur | Fichier et ligne | Rôle |
-| --- | --- | --- |
-| 600 s | [automl/config.py, ligne 65](automl/config.py#L65) | budget par défaut, utilisé **seulement si** `AUTOML_TIME_BUDGET` n'est pas définie |
-| 45 % / 65 % / 80 % | [automl/search.py, lignes 34-36](automl/search.py#L34-L36) (`SCREEN_SHARE`, `HPO_SHARE`, `FINAL_SHARE`) | coût estimé cumulé autorisé après chaque phase : candidats par défaut / + essais Optuna / + réentraînement final ; le reste couvre le chargement, le prétraitement et la marge |
-| 120 s | [scripts/evaluate_models.py, ligne 39](scripts/evaluate_models.py#L39) | budget par défaut du script d'évaluation (option `--budget`) |
-| 8 s | [tests/test_automl_contract.py, ligne 27](tests/test_automl_contract.py#L27) | budget des tests du contrat (petits jeux, pour que les tests restent rapides) |
-| 15 s / 60 s | [tests/test_model_selection.py, lignes 42 et 61](tests/test_model_selection.py#L42) | budget du test « `fit` respecte le budget » / du test « Optuna respecte `AUTOML_N_TRIALS` » |
-| 45 s | [tests/test_config.py, ligne 16](tests/test_config.py#L16) | valeur quelconque pour vérifier que la variable est bien lue |
-
-Pour tester le budget avec une autre valeur :
-
-```bash
-python scripts/evaluate_models.py --budget 300 --n-jobs 4      # via le script
-AUTOML_TIME_BUDGET=300 python -c "import automl; automl.fit('dataset/data_E'); automl.eval()"   # Linux
-```
-
-```powershell
-$env:AUTOML_TIME_BUDGET = "300"    # Windows : vaut pour tout le terminal
-```
-
-## Données
-
-Sur le cluster Skinner : `/info/corpus/ChallengeMachineLearning`
-
-Pour travailler en local, copiez ce dossier dans `dataset/` à la racine du projet. `dataset/` est **ignoré par git** : `data_C.data` fait 65 Mo, alors que le sujet interdit tout fichier de plus de 5 Mo dans le dépôt.
-
-Chaque jeu contient trois fichiers :
-
-- `<nom>.data` : les variables d'entrée X (format dense, ou creux `indice:valeur` pour `data_F`)
-- `<nom>.type` : le type de chaque colonne (`Numerical`, `Categorical`, `Binary`)
-- `<nom>.solution` : les cibles y (absent du dossier de test au moment de `predict`)
-
-| Jeu      | Lignes | Variables | Types de colonnes               | Tâche                               |
-|----------|-------:|----------:|---------------------------------|-------------------------------------|
-| `data_A` | 34 190 |        24 | 11 numériques, 13 catégorielles | Multi-label (3 labels binaires)     |
-| `data_B` |  5 000 |        16 | 16 numériques                   | Régression                          |
-| `data_C` | 15 000 |     1 568 | 1 568 numériques                | Multiclasse one-hot (10 classes)    |
-| `data_D` |  2 984 |       144 | 8 numériques, 136 binaires      | Classification binaire (équilibrée) |
-| `data_E` |  3 140 |       259 | 259 numériques                  | Classification binaire (équilibrée) |
-| `data_F` | 13 142 |    61 188 | 61 188 numériques (creux)       | Multiclasse one-hot (20 classes)    |
 
 ---
 
-## Guide pas à pas : de l'installation aux métriques
+## 1. Installation (à faire avant la présentation)
 
-Toutes les commandes se lancent **depuis la racine du projet** (le dossier qui contient `pyproject.toml`). Suivez les étapes dans l'ordre la première fois. Ensuite, seules les étapes 5 à 8 sont à refaire après chaque modification du code.
+Toutes les commandes se lancent depuis la racine du projet, le dossier qui contient `pyproject.toml`.
 
-### Étape 1 – Récupérer le projet
-
-```bash
-git clone https://github.com/nkeoualionel1/AutoML.git
-cd AutoML
-```
-
-Si vous avez déjà le projet, récupérez la dernière version avec `git pull`.
-
-### Étape 2 – Créer l'environnement et installer le package
-
-#### Windows (PowerShell)
+### Windows
 
 ```powershell
+cd C:\Users\LIONEL\Desktop\AutoML\AutoML
 python -m venv automl_env
 .\automl_env\Scripts\python.exe -m pip install . pytest
 ```
 
-Pour taper simplement `python` au lieu de `.\automl_env\Scripts\python.exe`, activez le venv dans chaque nouveau terminal :
+Activer l'environnement, **dans chaque nouveau terminal** :
 
-```powershell
-.\automl_env\Scripts\Activate.ps1          # l'invite doit commencer par (automl_env)
-```
+| Terminal | Commande |
+| --- | --- |
+| PowerShell | `.\automl_env\Scripts\Activate.ps1` |
+| Invite de commandes (cmd) | `automl_env\Scripts\activate.bat` |
 
-Si PowerShell refuse (« l'exécution de scripts est désactivée »), lancez une fois `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Si `python` répond `No module named 'scipy'`, c'est que le venv n'est pas activé dans ce terminal.
+L'invite doit commencer par `(automl_env)`.
 
-#### Linux / Skinner
+- Si PowerShell refuse l'activation : `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (une seule fois).
+- Si `No module named 'scipy'` s'affiche : l'environnement n'est pas activé dans ce terminal.
+- Après un `git pull` ou une modification de `automl/` : relancer `pip install .`
+
+### Linux / Skinner
 
 ```bash
-bash scripts/setup_autoML.bash             # crée automl_env et installe les packages autorisés
+cd ~/AutoML
+bash scripts/setup_autoML.bash
 source ./automl_env/bin/activate
 pip install . pytest
 ```
 
-Dans la suite du guide, `python` désigne le Python du venv.
+### Les données
 
-### Étape 3 – Vérifier l'environnement
+Copier les 6 jeux (`data_A` … `data_F`) dans un dossier `dataset/` à la racine du projet. Sur Skinner, on peut aussi les lire directement avec `--folder /info/corpus/ChallengeMachineLearning`.
 
-```bash
-python check_autoML.py
-```
+`dataset/` est ignoré par git : `data_C.data` fait 65 Mo, alors que le sujet interdit les fichiers de plus de 5 Mo dans le dépôt.
 
-Le script liste les packages autorisés installés et signale tout package interdit (torch, xgboost…). Il vérifie aussi les outils des notebooks et de l'exploration (matplotlib, seaborn, plotext, visidata, ipykernel), que seul `setup_autoML.bash` installe. Après l'installation Windows de l'étape 2, ces cinq outils apparaissent en ✗ et le script conclut « Des problèmes ont été détectés » : cela n'empêche **pas** d'utiliser le package ni de lancer les étapes 5 à 9. Pour les notebooks, installez-les avec :
+---
 
-```powershell
-.\automl_env\Scripts\python.exe -m pip install matplotlib seaborn ipykernel plotext visidata
-```
+## 2. Démonstration
 
-Ce qui compte, c'est la partie « packages INTERDITS » : elle doit être entièrement conforme.
+Quatre commandes
 
-### Étape 4 – Récupérer les données
+| # | Question du jury | Commande | Résultat attendu | Durée |
+| --- | --- | --- | --- | --- |
+| 1 | « Est-ce que le code fonctionne ? » | `python -m pytest tests` | `34 passed` | ~2 min |
+| 2 | « Les données sont-elles bien préparées ? » | `python scripts/check_preprocessing.py --folder dataset` | `6/6 jeux OK` | ~1 min |
+| 3 | « Quel modèle est choisi, et avec quel score ? » | `python scripts/evaluate_models.py data_E --budget 60` | tableau des modèles, modèle retenu, score de test | ~30 s |
+| 4 | « Et avec l'interface du sujet ? » | `python -c "import automl; automl.fit('dataset/data_E'); automl.eval()"` | métriques `valid_*` et `test_*` | jusqu'à 10 min |
 
-Sur Skinner, les données sont dans `/info/corpus/ChallengeMachineLearning` : il suffit de passer ce chemin aux scripts avec `--folder` (étapes 6 et 7).
+Conseil : lancez la commande 1 en début de présentation, elle tourne pendant que vous expliquez le projet.
 
-En local, copiez-les dans un dossier `dataset/` à la racine du projet, par exemple depuis Skinner :
+La commande 4 utilise le budget par défaut (600 s). Pour la démonstration, fixez d'abord un budget plus court, valable pour tout le terminal :
 
-```bash
-scp -r <login>@<adresse-de-skinner>:/info/corpus/ChallengeMachineLearning ./dataset
-```
-
-Remplacez `<login>` et `<adresse-de-skinner>` par vos identifiants de connexion au cluster.
-
-On doit obtenir `dataset/data_A/`, …, `dataset/data_F/`. Ce dossier est **ignoré par git** : `data_C.data` fait 65 Mo, alors que le sujet interdit tout fichier de plus de 5 Mo dans le dépôt.
-
-### Étape 5 – Lancer les tests automatiques (`pytest`)
-
-```bash
-python -m pytest tests                     # résumé attendu : "30 passed"
-python -m pytest tests -v                  # le détail, test par test
-python -m pytest tests/test_automl_contract.py   # un seul fichier
-```
-
-Les tests créent leurs propres petits jeux de données à la volée, dans un dossier temporaire du système : ils n'ont pas besoin de `dataset/` et prennent environ 2 minutes. **Tout doit être vert avant de passer à la suite**, et avant chaque commit ou fusion de branche. Chaque fichier explique en en-tête son rôle et quand le lancer :
-
-| Fichier | Ce qu'il vérifie |
+| Terminal | Commande |
 | --- | --- |
-| `tests/test_data.py` | chargement et pièges du test (`?`, texte, colonnes en moins, indices creux), découpage |
-| `tests/test_inspection.py` | détection des 6 types de tâches, aller-retour de la cible, stratification |
-| `tests/test_preprocessing.py` | prétraitement face aux valeurs extrêmes (colonne vide, `inf`, modalité inconnue) |
-| `tests/test_config.py` | lecture de `AUTOML_*` au moment du `fit` |
-| `tests/test_compliance.py` | règles du sujet : imports interdits, `n_jobs=-1`, fichiers > 5 Mo |
-| `tests/test_automl_contract.py` | `fit` / `eval` / `predict` de bout en bout sur toutes les tâches |
-| `tests/test_model_selection.py` | budget respecté, choix reproductible, limite d'essais Optuna, ensemble, `class_weight`, cible en log |
+| PowerShell | `$env:AUTOML_TIME_BUDGET = "60"` |
+| cmd | `set AUTOML_TIME_BUDGET=60` |
+| Linux / Skinner | `export AUTOML_TIME_BUDGET=60` |
 
-Si un test échoue, pytest affiche son nom et la ligne qui ne passe pas (`FAILED tests/...`). Il faut corriger avant de continuer.
-
-### Étape 6 – Vérifier le prétraitement sur des jeux complets
-
-```bash
-python scripts/check_preprocessing.py --folder dataset   # nos 6 jeux -> "6/6 jeux OK"
-python scripts/generate_test_datasets.py                 # une seule fois : crée test_datasets/ (20 jeux, accès Internet)
-python scripts/check_preprocessing.py                    # les 20 jeux -> "20/20 jeux OK"
-python scripts/check_preprocessing.py test_adult         # un seul jeu
-```
-
-Sur Skinner : `python scripts/check_preprocessing.py --folder /info/corpus/ChallengeMachineLearning`.
-
-Pour chaque jeu, le script affiche le profil détecté (tâche, types de colonnes, valeurs manquantes, colonnes asymétriques, déséquilibre), puis une série de ✅ / ❌ : aucun NaN ni infini, format creux conservé, même largeur entre train, valid et test, décodage fidèle de la cible. Aucun modèle n'est entraîné, donc c'est rapide (environ 1 min).
-
-### Étape 7 – Entraîner les modèles et obtenir les métriques
-
-```bash
-python scripts/evaluate_models.py --budget 60                                   # les 6 jeux, 60 s chacun
-python scripts/evaluate_models.py data_E --budget 60                            # un seul jeu
-python scripts/evaluate_models.py --budget 300 --csv benchmarks/mon_essai.csv   # + sauvegarde CSV
-python scripts/evaluate_models.py --budget 60 --csv                            # CSV au nom automatique dans benchmarks/
-```
-
-Options : `--budget` (secondes par jeu, défaut 120), `--n-jobs` (cœurs, défaut 2), `--folder` (défaut `dataset`, ou `/info/corpus/ChallengeMachineLearning` sur Skinner). Le nombre d'essais Optuna se règle avec la variable `AUTOML_N_TRIALS` (défaut 20). Comptez au plus le budget × le nombre de jeux : 6 minutes pour les 6 jeux à 60 s.
-
-Exemple de sortie réelle pour `data_E` (budget 60 s, 2 cœurs) :
+### Ce qu'affiche la commande 3
 
 ```text
 === data_E === (budget 60 s, 2 cœurs)
@@ -213,308 +107,193 @@ Exemple de sortie réelle pour `data_E` (budget 60 s, 2 cœurs) :
   ensemble(hist_gradient_boosting (optuna #1) x3 + hist_gradient_boosting)      0.8428    0.0s    2355  <- retenu
   Test interne du modèle retenu : score 0.8503  (accuracy=0.8503 ; bal_acc=0.8502 ; precision=0.8511 ; rappel=0.8502 ; f1=0.8502)
   fit total : 25.4 s
-
-============================================================
-RÉSUMÉ (modèle retenu par jeu)
-  data_E   binary             valid=0.8428 test=0.8503  ensemble(hist_gradient_boosting (optuna #1) x3 + hist_gradient_boosting)
 ```
 
-### Étape 8 – Lire les métriques
+Comment l'expliquer, ligne par ligne :
 
-**Les lignes du tableau**, dans l'ordre où `fit` les produit :
-
-| Lignes | Phase |
+| Lignes | Ce qu'il faut dire |
 | --- | --- |
-| `logistic_regression`, `random_forest`, `hist_gradient_boosting` | phase 1 : chaque modèle avec ses réglages par défaut |
-| `... (optuna #N)` | phase 2 : l'essai n° N d'Optuna sur l'un des 2 meilleurs modèles |
-| `ensemble(... + ...)` | phase 3 : ensemble choisi par sélection gloutonne ; `x3` = le modèle compte 3 fois dans la moyenne (durée 0 : noté sans réentraîner) |
-| `<- retenu` | le gagnant, réentraîné ensuite sur train + valid si le budget le permet |
+| `logistic_regression`, `random_forest`, `hist_gradient_boosting` | **Phase 1** : chaque modèle avec ses réglages par défaut. Le modèle linéaire est presque au hasard (0,56) : le problème n'est pas linéaire. |
+| `… (optuna #N)` | **Phase 2** : Optuna essaie d'autres hyperparamètres du boosting. L'essai n° 1 passe de 0,819 à 0,834. |
+| `ensemble(…)` | **Phase 3** : moyenne de plusieurs modèles. `x3` = ce modèle compte 3 fois dans la moyenne. Durée 0 : il est noté sans réentraîner. |
+| `<- retenu` | Le meilleur score de validation, réentraîné ensuite sur train + valid. |
+| `Test interne` | Score sur des données **jamais utilisées pour choisir** : c'est l'estimation honnête de la performance. |
+| `fit total` | 25,4 s pour 60 s de budget : **budget respecté**. |
 
-**Les colonnes :**
+### Commandes complémentaires
 
-| Colonne | Signification |
-| --- | --- |
-| `score valid` | score principal sur la **validation** (ou en validation croisée sur les petits jeux) : c'est lui qui sert à choisir le modèle |
-| `durée` | temps réel de l'évaluation du modèle |
-| `lignes` | nombre de lignes utilisées (moins que le total si le modèle est trop coûteux pour le budget) |
-| `Test interne` | score du modèle retenu sur une partie **jamais utilisée pour choisir** (l'estimation honnête de la performance), suivi entre parenthèses de ses métriques détaillées |
-| `fit total` | durée totale de `fit`, qui doit rester sous le budget |
-
-**Le score principal** (plus grand = meilleur) dépend de la tâche, voir [automl/metrics.py](automl/metrics.py) :
-
-| Tâche | Score principal | Métriques détaillées |
-| --- | --- | --- |
-| binaire, multiclasse | moyenne de l'accuracy et du F1 macro | accuracy, balanced_accuracy, precision_macro, recall_macro, f1_macro |
-| multi-label | moyenne du F1 macro et de l'accuracy par label | subset_accuracy, label_accuracy, precision_macro, recall_macro, f1_macro |
-| régression | R² | r2, mse, rmse, mae, rse |
-
-- `precision_macro` / `recall_macro` / `f1_macro` : précision, rappel et F1 calculés pour chaque classe (ou chaque label), puis moyennés sans pondération. Une classe rare compte donc autant qu'une classe fréquente.
-- `mse` : erreur quadratique moyenne. `rmse` = √mse et `mae` = erreur absolue moyenne, toutes deux dans l'unité de la cible.
-- `rse` : erreur quadratique relative, soit mse / variance de la cible (= 1 − R²). 0 = parfait, 1 = pas mieux que prédire la moyenne. Pour ces quatre erreurs, plus bas = mieux.
-
-**`valid_score` ou `test_score` ?**
-
-- `valid_score` est mesuré sur la validation. Il sert à **choisir** le modèle (et à régler Optuna et l'ensemble), donc il est un peu optimiste. Chaque modèle essayé en a un.
-- `test_score` est mesuré sur le test interne (des données mises de côté et jamais utilisées pour choisir). C'est l'estimation **honnête** de la performance sur le leaderboard. Seul le modèle retenu en a un.
-
-Les mêmes métriques s'obtiennent directement avec l'interface du sujet :
-
-```python
-import automl
-
-automl.fit("dataset/data_E")   # sur Skinner : "/info/corpus/ChallengeMachineLearning/data_E"
-automl.eval()
+```powershell
+python scripts/evaluate_models.py --budget 120 --csv                     # les 6 jeux + CSV dans benchmarks/ (~8 min)
+python scripts/check_preprocessing.py                                    # 20 jeux de test et pièges -> 20/20 jeux OK
+python scripts/evaluate_models.py data_C --budget 60 --n-jobs 4          # avec 4 cœurs
+python -m pytest tests -v                                                # le détail, test par test
 ```
+
+`check_preprocessing.py` sans option utilise `test_datasets/`, à créer une fois avec `python scripts/generate_test_datasets.py` (accès Internet nécessaire, à ne pas lancer sur Skinner).
+
+Prédire sur un dossier de test **sans** `.solution`, comme le fera l'évaluateur :
+
+```powershell
+python -c "import automl; automl.fit('test_datasets/trap_nan_in_test/train'); print(automl.predict('test_datasets/trap_nan_in_test/test').shape)"
+```
+
+Résultat attendu : `(500,)`.
+
+---
+
+## 3. Comment ça marche
 
 ```text
-[AutoML] Évaluation...
-  valid_score                  0.8344
-  valid_accuracy               0.8344
-  valid_balanced_accuracy      0.8343
-  valid_precision_macro        ...
-  valid_recall_macro           ...
-  valid_f1_macro               0.8344
-  test_score                   0.8630
-  test_accuracy                0.8631
-  test_balanced_accuracy       0.8630
-  test_precision_macro         ...
-  test_recall_macro            ...
-  test_f1_macro                0.8630
-  model                        hist_gradient_boosting (optuna #1)
-  validation                   simple
+ dossier/<nom>.data  .type  .solution
+            │
+ 1. Chargement           data.py           dense ou creux ; résiste aux pièges (?, inf, texte, colonnes en moins)
+ 2. Détection + split    inspection.py     type de tâche ; découpage train / valid / test stratifié
+ 3. Inspection           inspection.py     profil des colonnes, calculé SUR LE TRAIN uniquement
+ 4. Prétraitement        preprocessing.py  imputation, log, mise à l'échelle, one-hot, TF-IDF
+ 5. Candidats (45 %)     search.py         chaque modèle avec ses réglages par défaut
+ 6. Optuna (65 %)        search.py         les 2 meilleurs modèles, au plus AUTOML_N_TRIALS essais
+ 7. Ensemble             selection.py      sélection gloutonne, gardée si elle bat le meilleur modèle seul
+ 8. Modèle final (80 %)  search.py         réentraîné sur train + valid, noté sur le test interne
 ```
 
-Les clés `valid_*` sont les métriques de validation qui servent au choix, les clés `test_*` celles du test interne. `validation` indique `simple` ou `croisée (5 plis)`.
+Les pourcentages sont la part du budget temps (en coût **estimé**) autorisée à la fin de chaque phase. Le reste couvre le chargement, le prétraitement et une marge.
 
-Dans un notebook, on peut aussi explorer le détail :
+### Les trois idées clés
 
-```python
-m = automl.AutoML().fit("../dataset/data_E")
-m.leaderboard       # une ligne par modèle essayé : model, rows, estimated_s, duration_s, score et métriques détaillées
-m.profile.summary() # ce que l'inspection a détecté
-```
+**1. Pas de fuite de données.** Les données sont coupées en trois :
 
-Les notebooks [04_steps_1_2_robustness.ipynb](notebooks/04_steps_1_2_robustness.ipynb) et [05_step3_models.ipynb](notebooks/05_step3_models.ipynb) présentent ces résultats sous forme de tableaux et de graphiques.
+| Partie | Rôle |
+| --- | --- |
+| Train | apprendre (modèles, prétraitement, profil des colonnes) |
+| Valid | **choisir** (modèle, hyperparamètres, ensemble) |
+| Test interne | **mesurer** la généralisation, une seule fois, à la fin |
 
-### Étape 9 – Comparer avec les résultats précédents
+Sur les petits jeux (≤ 5 000 lignes), la validation simple est remplacée par une **validation croisée en 5 plis**, plus fiable, si le budget le permet.
 
-Après une modification du code (nouveau modèle, autres réglages…), relancez l'étape 7 avec `--csv`, puis comparez le nouveau CSV aux références de [benchmarks/](benchmarks/) obtenues **avec le même budget** :
+**2. Budget temps respecté et résultats reproductibles.** Chaque modèle a une **formule de coût estimé**, calibrée sur nos jeux et qui ne dépend que de la taille des données. Le plan (quels modèles, sur combien de lignes, combien d'essais Optuna) est fixé à partir de ces estimations, pas du chronomètre. Deux exécutions font donc exactement les mêmes choix, et le chronomètre ne sert que de filet de sécurité.
 
-Avec `--csv mon_essai.csv`, le script écrit **un seul fichier**, avec une ligne par modèle essayé et 8 colonnes :
+**3. Les décisions sont prises par la validation.** Exemples : Optuna peut essayer `class_weight="balanced"` quand les classes sont déséquilibrées, mais ne l'impose pas ; un ensemble n'est gardé que s'il bat le meilleur modèle seul.
+
+### Les modèles et leurs hyperparamètres
+
+| Modèle | Utilisé pour | Hyperparamètres optimisés par Optuna |
+| --- | --- | --- |
+| Régression logistique | classification | `C` (régularisation), `class_weight` si classes déséquilibrées |
+| LinearSVC | classification, données creuses | `C`, `class_weight` |
+| Complement Naive Bayes | texte (comptages de mots) | `alpha` (lissage) |
+| Ridge | régression | `alpha` (régularisation) |
+| Forêt aléatoire | classification et régression | `n_estimators`, `max_features`, `min_samples_leaf` |
+| HistGradientBoosting | classification et régression | `learning_rate`, `max_leaf_nodes`, `min_samples_leaf`, `l2_regularization` |
+
+### Variables imposées par le sujet
+
+| Variable | Rôle | Défaut si absente |
+| --- | --- | --- |
+| `AUTOML_TIME_BUDGET` | durée maximale d'un `fit` (secondes) | 600 |
+| `AUTOML_N_JOBS` | nombre de cœurs (`-1` est ramené à 1) | 1 |
+| `AUTOML_N_TRIALS` | nombre maximal d'essais Optuna | 20 |
+
+Le sujet ne fixe **aucune valeur** : les budgets de 60 s et 120 s utilisés ici sont des choix de test. Avec `scripts/evaluate_models.py`, on les règle avec `--budget` et `--n-jobs`.
+
+---
+
+## 4. Les données
+
+| Jeu | Lignes | Variables | Tâche |
+| --- | ---: | ---: | --- |
+| `data_A` | 34 190 | 24 (11 numériques, 13 catégorielles, valeurs manquantes) | multi-label (3 labels) |
+| `data_B` | 5 000 | 16 | régression |
+| `data_C` | 15 000 | 1 568 | multiclasse one-hot (10 classes) |
+| `data_D` | 2 984 | 144 | binaire |
+| `data_E` | 3 140 | 259 | binaire |
+| `data_F` | 13 142 | 61 188 (format creux) | multiclasse one-hot (20 classes) |
+
+---
+
+## 5. Résultats
+
+Budget de 120 s par jeu, 2 cœurs. **Score du test interne**, c'est-à-dire sur des données jamais utilisées pour choisir le modèle :
+
+| Jeu | Tâche | Baseline (notebook 02) | Notre AutoML | Modèle retenu |
+| --- | --- | --- | --- | --- |
+| `data_A` | multi-label | – | 0,881 | ensemble forêt + régression logistique |
+| `data_B` | régression | R² 0,661 | **R² 0,813** | ensemble boosting + forêt |
+| `data_C` | multiclasse (10) | accuracy 89,0 % | **accuracy 94,6 %** | ensemble forêt + régression logistique |
+| `data_D` | binaire | accuracy 78,0 % | **accuracy 79,6 %** | ensemble forêt + boosting |
+| `data_E` | binaire | – | 0,854 | ensemble boosting optimisé + régression logistique |
+| `data_F` | multiclasse (20) | – | 0,916 | ensemble Naive Bayes optimisé + régression logistique |
+
+- **Le score** vaut la moyenne de l'accuracy et du F1 macro en classification, et le R² en régression. Plus il est grand, mieux c'est.
+- **Reproductibilité vérifiée** : deux évaluations complètes lancées à des heures différentes ont donné exactement les mêmes modèles et les mêmes scores.
+- La baseline n'existait que pour `data_B`, `data_C` et `data_D` ; notre AutoML la dépasse sur les trois.
+
+---
+
+## 6. Lire le fichier CSV des résultats
+
+`python scripts/evaluate_models.py --csv` écrit **un seul fichier** dans `benchmarks/`, nommé `results_<budget>s_<date>_<heure>.csv`, avec **une ligne par modèle essayé** :
 
 | Colonne | Contenu |
 | --- | --- |
 | `dataset`, `task` | le jeu et la tâche détectée |
-| `model` | le modèle essayé (par défaut, `optuna #N` ou `ensemble(...)`) |
+| `model` | le modèle essayé (réglages par défaut, `optuna #N` ou `ensemble(...)`) |
 | `selected` | `True` pour le modèle retenu, une seule fois par jeu |
-| `valid_score` | le score qui a servi à choisir |
+| `valid_score` | le score qui a servi à choisir (validation) |
 | `test_score` | le score honnête sur le test interne, rempli **seulement** pour le modèle retenu |
-| `duration_s`, `rows` | la durée et le nombre de lignes de l'entraînement |
+| `accuracy`, `precision`, `rappel`, `f1` | métriques de classification, sur la validation (vides en régression) |
+| `rmse`, `rse`, `mae` | métriques de régression, sur la validation (vides en classification) |
+| `duration_s`, `rows` | durée et nombre de lignes de l'entraînement |
 
-Pour ne voir que le modèle retenu de chaque jeu, filtrez sur `selected = True`. Résultats de référence actuels : [results_120s_20261220_0828.csv](benchmarks/results_120s_20261220_0828.csv) (budget 120 s).
+N'afficher que les modèles retenus du dernier fichier (PowerShell) :
 
-Une modification n'est gardée que si le **test interne** (`test_score`) progresse, si le budget reste respecté et si `pytest` reste entièrement vert.
-
-### Résumé des commandes
-
-```bash
-python -m pytest tests                                   # 1. rien n'est cassé ?           -> 30 passed
-python scripts/check_preprocessing.py --folder dataset   # 2. prétraitement sur nos jeux  -> 6/6 jeux OK
-python scripts/evaluate_models.py --budget 60 --csv benchmarks/mon_essai.csv   # 3. métriques de chaque modèle
+```powershell
+Import-Csv (Get-ChildItem benchmarks\results_*.csv | Sort-Object LastWriteTime | Select-Object -Last 1) | Where-Object selected -eq "True" | Format-Table dataset, model, valid_score, test_score
 ```
+
+Lexique rapide des métriques :
+
+| Métrique | Signification | Meilleur |
+| --- | --- | --- |
+| `accuracy` | part des prédictions correctes (par label en multi-label) | grand |
+| `precision` | parmi les prédictions d'une classe, la part de vraies (moyenne sur les classes) | grand |
+| `rappel` | parmi les vrais éléments d'une classe, la part retrouvée (moyenne sur les classes) | grand |
+| `f1` | équilibre entre précision et rappel | grand |
+| `rmse` / `mae` | erreur moyenne, dans l'unité de la cible | petit |
+| `rse` | erreur relative = 1 − R² (0 = parfait, 1 = pas mieux que la moyenne) | petit |
 
 ---
 
-## Avancement du projet
+## 7. Respect du sujet
 
-### 1. Mise en place de l'environnement
-
-- [scripts/setup_autoML.bash](scripts/setup_autoML.bash) : crée le venv `automl_env`, installe uniquement les packages autorisés (numpy, pandas, scipy, scikit-learn, matplotlib, seaborn, plotext, visidata, ipykernel), vérifie l'absence des bibliothèques interdites et enregistre le kernel Jupyter.
-- [check_autoML.py](check_autoML.py) : script de contrôle qui affiche la version de chaque package autorisé et alerte si un package interdit est présent (torch, tensorflow, keras, xgboost, lightgbm, catboost, requests, urllib3).
-
-### 2. Package `automl` installable
-
-- [pyproject.toml](pyproject.toml) : configuration du package installable (`pip install .`), Python ≥ 3.9. Seul le dossier `automl/` est installé (`include = ["automl", "automl.*"]`), et non le venv.
-- [automl/\_\_init\_\_.py](automl/__init__.py) : classe `AutoML` avec `fit`, `eval`, `predict`, exposées au niveau du module via une instance unique (`automl.fit(...)`, etc.). Une méthode `prepare()` exécute seulement les étapes 1 et 2, sans entraîner de modèle.
-- [.gitignore](.gitignore) : exclut le venv `automl_env/`, les données `dataset/` et `test_datasets/`, les caches et les dumps de modèles.
-
-### 3. Exploration des données – [notebooks/01_data_exploration.ipynb](notebooks/01_data_exploration.ipynb)
-
-- Fonction de chargement universelle qui gère les matrices **denses** (`np.loadtxt`) et **creuses** au format LibSVM (`scipy.sparse.csr_matrix`).
-- Tableau récapitulatif des 6 jeux (`analyze_dataset`) : dimensions, format, forme de la solution, type de problème.
-- Visualisation des cibles : distribution des valeurs (`data_B`), répartition des classes (`data_D`, `data_C`), fréquence des labels (`data_A`).
-- Points clés retenus :
-  - il faut manipuler `data_F` en creux sans le convertir en tableau dense (61 188 variables) ;
-  - deux grandes familles de modèles : régression et classification ;
-  - si la solution est en one-hot, `predict` doit renvoyer du one-hot.
-
-### 4. Baseline V1 – [notebooks/02_automl_baseline.ipynb](notebooks/02_automl_baseline.ipynb)
-
-- **Détection automatique de la tâche** (`detect_task_baseline`) à partir de la forme et des valeurs de y.
-- **Baseline Random Forest** (`train_baseline`) : sous-échantillonnage à 1 000 lignes, choix automatique de `RandomForestClassifier` ou `RandomForestRegressor`, calcul du score.
-- **Scores de référence à battre :**
-
-| Jeu      | Tâche                  | Métrique |  Score |
-|----------|------------------------|----------|-------:|
-| `data_D` | Classification binaire | Accuracy | 78,0 % |
-| `data_C` | Multiclasse (10)       | Accuracy | 89,0 % |
-| `data_B` | Régression             | R²       | 0,6605 |
-
-### 5. Architecture de la pipeline
-
-- [crafted_automl_architecture.md](crafted_automl_architecture.md) : description de la pipeline cible et du lien avec le cours.
-- Schémas dans [media/](media/) : [pipeline_automl.png](media/pipeline_automl.png) et [automl_workflow_graph.png](media/automl_workflow_graph.png).
-
-Étapes prévues :
-
-1. Inspection et détection (type de tâche, types de variables, valeurs manquantes, déséquilibre)
-2. Prétraitement et feature engineering (imputation, encodage, mise à l'échelle, sélection de variables)
-3. Sélection de modèles sous budget temps
-4. Optimisation des hyperparamètres (Optuna)
-5. Combinaison de modèles (blending / stacking)
-
-### 6. Étape 1 de la pipeline : inspection et détection
-
-- [automl/data.py](automl/data.py) : chargement d'un dossier `<nom>.data` / `.type` / `.solution`.
-  - Robuste aux pièges d'un jeu de test secret : `?` et `inf` lus comme manquants, texte codé en nombres (même code au test qu'au train), colonnes en moins ou en trop, indices creux commençant à 0 ou hors bornes, ligne vide, étiquettes texte dans `.solution`. Ce qui est appris au train est gardé dans `FeatureMeta` et réutilisé par `predict`.
-  - Découpage train / valid / test **adaptatif** : la validation représente 20 % des petits jeux et 8 % des très grands, stratifiée en classification, en multi-label et en régression (par déciles).
-- [automl/inspection.py](automl/inspection.py) :
-  - `detect_task(y)` reconnaît la tâche : `binary`, `multiclass`, `multiclass_onehot`, `multilabel`, `regression`, `multioutput_regression`. L'objet `TaskInfo` convertit y vers le format scikit-learn (`encode_y`), puis les prédictions vers le format `.solution` (`decode_y`, qui reconstruit le one-hot et les étiquettes d'origine).
-  - `inspect_data(X, types, y)` renvoie un `DataProfile` : colonnes numériques, catégorielles, binaires et constantes, taux de valeurs manquantes, cardinalité des catégorielles, variables asymétriques, densité, données de comptage creuses, répartition des classes et déséquilibre, asymétrie de la cible.
-  - Le profil est calculé **sur le train uniquement**, pour éviter les fuites de données.
-
-### 7. Étape 2 de la pipeline : prétraitement et feature engineering
-
-[automl/preprocessing.py](automl/preprocessing.py) : `build_preprocessor(profile)` construit une pipeline scikit-learn adaptée au profil. Elle est ajustée sur le train, puis appliquée au valid et au test.
-
-| Type de colonne                 | Traitement                                                                              |
-|---------------------------------|-----------------------------------------------------------------------------------------|
-| Numérique                       | imputation par la médiane (+ indicateur de manquant) puis `StandardScaler`              |
-| Numérique asymétrique (≥ 0)     | imputation, `log1p`, puis `StandardScaler`                                              |
-| Catégorielle                    | imputation par le mode, puis one-hot (20 modalités max, modalités rares regroupées)     |
-| Binaire                         | imputation par le mode, puis `MinMaxScaler`                                             |
-| Constante                       | supprimée                                                                               |
-| Creux, données de comptage      | suppression des colonnes vides puis TF-IDF (la matrice reste creuse)                    |
-| Creux, autres données           | suppression des colonnes vides puis `MaxAbsScaler`                                      |
-| Dense très large (> 5 000 var.) | sélection des meilleures variables (`SelectKBest`)                                      |
-
-Résultat sur les 6 jeux (partie train) :
-
-| Jeu      | Tâche détectée           | Variables avant | Variables après | Remarques                                       |
-|----------|--------------------------|----------------:|----------------:|-------------------------------------------------|
-| `data_A` | multilabel (3)           |              24 |             173 | 6 colonnes avec manquants, labels déséquilibrés |
-| `data_B` | regression               |              16 |              16 | 8 variables asymétriques passées en log         |
-| `data_C` | multiclass_onehot (10)   |           1 568 |           1 568 | 4 colonnes binaires                             |
-| `data_D` | binary                   |             144 |             143 | 1 colonne constante supprimée                   |
-| `data_E` | binary                   |             259 |             259 | classes équilibrées                             |
-| `data_F` | multiclass_onehot (20)   |          61 188 |          53 580 | creux, TF-IDF, 7 608 colonnes vides retirées    |
-
-### 8. Vérification du prétraitement sur 20 jeux supplémentaires
-
-- [scripts/generate_test_datasets.py](scripts/generate_test_datasets.py) crée `test_datasets/` (ignoré par git) au même format que le challenge :
-  - **jeux réels proches des nôtres** : Adult, Titanic, California Housing, MNIST, 20 Newsgroups, Digits, Breast Cancer, Wine avec étiquettes 3/7/12, Diabetes ;
-  - **jeux synthétiques** : classes déséquilibrées, multi-label avec catégorielles et NaN, régression à 3 sorties, 5 500 variables, creux avec valeurs négatives ;
-  - **jeux pièges** `trap_*`, avec un sous-dossier `train/` et un sous-dossier `test/` sans solution : catégorie inconnue, NaN au test seulement, valeurs négatives dans une colonne passée en log, test d'une seule ligne, colonne entièrement vide, dernières colonnes creuses absentes du test.
-- [scripts/check_preprocessing.py](scripts/check_preprocessing.py) vérifie les étapes 1 et 2 sur chaque jeu : **20/20 jeux OK** et **6/6** sur nos données.
-- [notebooks/03_inspection_preprocessing.ipynb](notebooks/03_inspection_preprocessing.ipynb) : vérification détaillée, jeu par jeu, sur les 6 jeux d'origine.
-
-### 9. Étape 3 de la pipeline : choix du modèle sous budget temps
-
-- [automl/models.py](automl/models.py) : modèles candidats selon la tâche et le format, du moins coûteux au plus coûteux.
-
-| Données | Tâche | Candidats |
+| Exigence | Comment | Vérifié par |
 | --- | --- | --- |
-| Denses | classification | régression logistique → forêt aléatoire → HistGradientBoosting |
-| Denses | régression | Ridge → forêt aléatoire → HistGradientBoosting |
-| Creuses (texte) | classification | LinearSVC → régression logistique → Complement Naive Bayes |
-| Creuses | régression | Ridge |
+| Interface `fit` / `eval` / `predict`, classe `AutoML()` | `automl/__init__.py` | `tests/test_automl_contract.py` |
+| `predict` : même forme que `.solution`, one-hot restitué | `TaskInfo.decode_y` | `tests/test_automl_contract.py` |
+| Budget temps, cœurs, nombre d'essais | lus à chaque `fit`, plan par coûts estimés | `tests/test_model_selection.py`, `tests/test_config.py` |
+| Reproductibilité | graine 42 partout, décisions sur estimations | `tests/test_model_selection.py` |
+| Uniquement scikit-learn (+ Optuna), aucun accès réseau | aucun import interdit dans `automl/` | `tests/test_compliance.py` |
+| Aucun fichier > 5 Mo ni modèle sauvegardé | données et venv ignorés par git | `tests/test_compliance.py` |
+| Installation par `pip install .` | `pyproject.toml` n'installe que `automl/` | installation dans un venv vierge |
 
-- [automl/metrics.py](automl/metrics.py) : score principal et métriques détaillées par tâche (voir plus haut).
-- `fit` entraîne chaque candidat sur le train, le note sur la validation, garde le meilleur, mesure ses performances sur le test interne, puis le réentraîne sur train + valid.
-- **Budget temps et reproductibilité.** Chaque candidat a une **formule de coût estimé** (`linear_cost`, `forest_cost`, `boosting_cost`), calibrée sur nos 6 jeux et qui ne dépend que de la taille des données. Le plan d'entraînement (quels modèles, sur combien de lignes) est fixé à l'avance : 50 % du budget pour les modèles, 75 % avec le réentraînement final. Un modèle trop coûteux est entraîné sur un sous-échantillon plutôt que sauté. Le chronomètre ne sert que de filet de sécurité.
-  - Avant : `fit` dépassait le budget (112 s pour 60 s sur `data_A`) et pouvait choisir un modèle différent d'une exécution à l'autre.
-  - Après : le budget est respecté sur les 6 jeux, et deux exécutions donnent exactement les mêmes choix et les mêmes prédictions (vérifié par `tests/test_model_selection.py`).
+---
 
-**Résultats actuels** (budget 60 s choisi pour les tests, et non imposé par le sujet ; 2 cœurs ; ancien fichier `benchmarks/step3_deterministic_budget.csv`, retiré du dossier mais consultable dans l'historique git) :
-
-| Jeu | Tâche | Modèle retenu | Score valid | Test interne | Baseline (notebook 02) | `fit` |
-| --- | --- | --- | ---: | ---: | --- | ---: |
-| `data_A` | multi-label | forêt aléatoire | 0,881 | 0,877 | – | 16 s |
-| `data_B` | régression | HistGradientBoosting | 0,799 | R² = 0,816 | R² = 0,661 | 8 s |
-| `data_C` | multiclasse (10) | forêt aléatoire | 0,942 | 0,926 (acc. 92,7 %) | acc. 89,0 % | 35 s |
-| `data_D` | binaire | forêt aléatoire | 0,804 | 0,793 (acc. 79,6 %) | acc. 78,0 % | 4 s |
-| `data_E` | binaire | HistGradientBoosting | 0,819 | 0,860 | – | 10 s |
-| `data_F` | multiclasse (20) | LinearSVC | 0,899 | 0,892 | – | 38 s |
-
-### 10. Tests automatiques et organisation du code
-
-- Dossier [tests/](tests/) : un fichier de test par module (voir le tableau plus haut), 30 tests. Les outils partagés sont dans `tests/conftest.py`.
-- Noms de fichiers, de fonctions et de tests en anglais ; commentaires et messages en français pour l'équipe.
-- [PROJECT_JOURNAL.md](PROJECT_JOURNAL.md) : journal des décisions techniques (qui a fait quoi, et pourquoi), pour le poster et la soutenance.
-- [docs/STEPS_1_2_ROBUSTNESS.md](docs/STEPS_1_2_ROBUSTNESS.md) et [docs/STEP3_FIRST_MODELS.md](docs/STEP3_FIRST_MODELS.md) : explications détaillées des étapes 1 à 3 (les étapes 4 et 5 sont décrites dans la section 11 ci-dessous).
-
-### 11. Étapes 4 et 5 : gains rapides, Optuna, validation croisée et ensembling
-
-`fit` enchaîne maintenant quatre phases ([automl/\_\_init\_\_.py](automl/__init__.py), [automl/models.py](automl/models.py), [automl/selection.py](automl/selection.py)) :
-
-| Phase | Ce qui se passe | Part du budget (coût estimé cumulé) |
-| --- | --- | --- |
-| 1. Candidats | chaque modèle avec ses réglages par défaut | 45 % |
-| 2. Optuna | les 2 meilleurs modèles sont optimisés, au plus `AUTOML_N_TRIALS` essais au total | 65 % |
-| 3. Ensembling | sélection gloutonne (Caruana et al., 2004) : on ajoute un à un, jusqu'à 10 fois, le modèle qui fait le plus monter la note de la moyenne des probabilités (ou des prédictions en régression) ; un modèle peut revenir plusieurs fois et pèse alors plus lourd, un modèle faible n'entre que s'il aide ; gardé seulement s'il bat le meilleur modèle seul | aucun entraînement en plus |
-| 4. Modèle final | le gagnant est réentraîné sur train + valid, puis noté sur le test interne | 80 % |
-
-- **Gains rapides** :
-  - quand l'inspection détecte des classes déséquilibrées, Optuna essaie aussi `class_weight="balanced"`. C'est la validation qui décide : imposer ce réglage faisait perdre 7 points à la régression logistique sur `data_A` ;
-  - quand la cible de régression est positive et asymétrique, elle est apprise en log (`TransformedTargetRegressor`).
-- **Validation croisée en 5 plis** pour les petits jeux (≤ 5 000 lignes train + valid), si le budget permet d'y faire passer tous les candidats. Sinon, validation simple. Le même évaluateur sert aux phases 1 à 3, donc les scores sont comparables.
-- **Reproductibilité conservée** : avant chaque essai Optuna, son coût estimé est comparé au budget restant. Ce n'est pas le chronomètre qui décide, donc deux exécutions font les mêmes essais (`TPESampler(seed=42)`).
-- **Espaces de recherche** : `C` (logistique, LinearSVC), `alpha` (Ridge, Naive Bayes), nombre d'arbres, `max_features` et `min_samples_leaf` (forêt), `learning_rate`, `max_leaf_nodes`, `min_samples_leaf` et `l2_regularization` (HistGradientBoosting).
-
-**Résultats** (2 cœurs, 20 essais Optuna ; anciens fichiers `benchmarks/step4_optuna_ensemble_60s.csv` et `_300s.csv`, retirés du dossier mais consultables dans l'historique git) :
-
-| Jeu | Étape 3, 60 s (valid / test) | Étape 4-5, 60 s (valid / test) | Étape 4-5, 300 s (valid / test) | Modèle retenu à 300 s | `fit` à 300 s |
-| --- | --- | --- | --- | --- | ---: |
-| `data_A` | 0,881 / 0,877 | 0,883 / 0,880 | **0,888 / 0,885** | ensemble (boosting + forêt + logistique) | 41 s |
-| `data_B` | 0,799 / 0,816 | 0,803 / 0,813 | 0,792 / **0,817** | boosting optimisé par Optuna (CV) | 99 s |
-| `data_C` | 0,942 / 0,926 | 0,935 / 0,927 | **0,954 / 0,945** | forêt sur toutes les lignes | 114 s |
-| `data_D` | 0,804 / 0,793 | 0,811 / 0,787 | 0,824 / 0,793 | forêt (CV) | 55 s |
-| `data_E` | 0,819 / 0,860 | 0,834 / 0,863 | 0,838 / 0,863 | boosting optimisé par Optuna (CV) | 86 s |
-| `data_F` | 0,899 / 0,892 | 0,902 / 0,905 | **0,906 / 0,907** | ensemble (Naive Bayes + logistique) | 62 s |
-
-À lire avec prudence :
-
-- les scores « valid » ne se comparent pas directement d'une colonne à l'autre : à 300 s, `data_B`, `data_D` et `data_E` passent en validation croisée, dont le score est plus fiable (et souvent un peu plus bas) qu'une validation simple ;
-- le **test interne** est la meilleure mesure de la performance réelle : il progresse surtout sur `data_C` (+1,9 point) et `data_F` (+1,5 point) ;
-- à 60 s, sur `data_D`, Optuna améliore la validation mais pas le test : avec ~450 lignes de validation, il apprend en partie le hasard du découpage. La validation croisée, active à 300 s, limite ce problème ;
-- le budget est toujours respecté (114 s au maximum pour 300 s). Les estimations de coût sont volontairement prudentes : une partie du budget reste inutilisée. On pourra les ajuster après des mesures sur Skinner.
-
-### Structure du dépôt
+## 9. Organisation du dépôt
 
 ```text
-automl/        package installé par pip : config, data, inspection, preprocessing, models, selection, search, metrics
-tests/         tests pytest (un fichier par module)
-scripts/       outils : installation, génération de jeux de test, vérifications, évaluation
-notebooks/     01 exploration, 02 baseline, 03 à 05 visualisation des étapes 1 à 3
-benchmarks/    scores enregistrés par scripts/evaluate_models.py (comparaison avant / après)
-docs/          explications détaillées pour l'équipe
-dataset/       données du challenge (local, ignoré par git)
-test_datasets/ jeux de test générés (local, ignoré par git)
+automl/            le package installé par pip
+  __init__.py        interface fit / eval / predict
+  config.py          variables AUTOML_*, graine, chronomètre
+  data.py            chargement et découpage
+  inspection.py      détection de la tâche, profil des données
+  preprocessing.py   prétraitement
+  models.py          candidats, espaces Optuna, coûts estimés
+  search.py          phases 1 à 4 (candidats, Optuna, ensemble, modèle final)
+  selection.py       évaluation (validation simple ou croisée) et ensemble
+  metrics.py         score principal et métriques
+tests/             34 tests pytest, un fichier par module
+scripts/           installation, vérifications, évaluation
+notebooks/         01 exploration, 02 baseline, 03 à 05 visualisation des étapes
+benchmarks/        CSV produits par scripts/evaluate_models.py
+docs/              préparation de la soutenance et explications détaillées
+dataset/           données du challenge (local, ignoré par git)
 ```
-
----
-
-## Prochaines étapes
-
-- [x] Transférer la détection de tâche et le chargement des données dans le package `automl/`
-- [x] Ajouter le prétraitement (gestion des variables catégorielles de `data_A`, données creuses de `data_F`)
-- [x] Vérifier le prétraitement sur des jeux supplémentaires et des cas pièges
-- [x] Implémenter le modèle dans `fit`, puis `eval` et `predict` (avec sortie one-hot quand nécessaire)
-- [x] Respecter le budget temps et rendre le choix du modèle reproductible
-- [x] Battre les scores de la baseline (`data_B`, `data_C`, `data_D`)
-- [x] Gains rapides : `class_weight="balanced"` essayé quand les classes sont déséquilibrées, transformation log de la cible asymétrique
-- [x] Optimiser les hyperparamètres avec Optuna (`AUTOML_N_TRIALS`), avec validation croisée sur les petits jeux quand le budget le permet
-- [x] Combiner les meilleurs modèles (ensembling)
-- [ ] Demander aux enseignants les valeurs de `AUTOML_TIME_BUDGET`, `AUTOML_N_JOBS`, `AUTOML_N_TRIALS` du leaderboard
-- [ ] Vérifier le budget temps et les scores sur Skinner
-- [ ] Préparer le poster et la soutenance
