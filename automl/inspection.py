@@ -1,4 +1,4 @@
-"""Étape 1 : inspection des données et détection automatique de la tâche."""
+"""Inspection des données et détection automatique de la tâche."""
 
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -23,9 +23,7 @@ IMBALANCE_THRESHOLD = 0.2 # ratio classe minoritaire / majoritaire
 HIGH_CARDINALITY = 20     # nombre max de modalités gardées par l'encodage one-hot
 
 
-# ---------------------------------------------------------------------------
-# Détection de la tâche
-# ---------------------------------------------------------------------------
+# --- Détection de la tâche ---
 
 @dataclass
 class TaskInfo:
@@ -40,10 +38,7 @@ class TaskInfo:
         return self.task in CLASSIFICATION_TASKS
 
     def encode_y(self, y: np.ndarray) -> np.ndarray:
-        """Format de la solution -> format attendu par scikit-learn.
-
-        Binaire / multiclasse : étiquettes -> indices 0..k-1 (marche aussi pour du texte).
-        """
+        """Format .solution -> format scikit-learn (étiquettes -> indices 0..k-1)."""
         y = np.asarray(y)
         if self.task == MULTICLASS_ONEHOT:
             return np.argmax(y, axis=1)
@@ -69,13 +64,7 @@ class TaskInfo:
         return y_pred
 
     def stratify_labels(self, y_enc: np.ndarray) -> Optional[np.ndarray]:
-        """Vecteur 1-D pour stratifier le découpage, ou None si impossible.
-
-        - classification : la classe ;
-        - multi-label : la combinaison de labels codée en entier (ex. [1,0,1] -> 5) ;
-        - régression : le décile de la cible.
-        Une modalité trop rare (< 3 exemples) rend la stratification impossible.
-        """
+        """Étiquette 1-D pour stratifier (classe, combinaison de labels ou décile), ou None si une modalité a < 3 exemples."""
         if self.task in (BINARY, MULTICLASS, MULTICLASS_ONEHOT):
             labels = y_enc.ravel()
         elif self.task == MULTILABEL and y_enc.shape[1] <= 10:
@@ -117,9 +106,7 @@ def detect_task(y: np.ndarray) -> TaskInfo:
     return TaskInfo(REGRESSION, 1)
 
 
-# ---------------------------------------------------------------------------
-# Profil des données
-# ---------------------------------------------------------------------------
+# --- Profil des données ---
 
 @dataclass
 class DataProfile:
@@ -213,8 +200,9 @@ def _profile_sparse(X: sp.csr_matrix, profile: DataProfile) -> None:
     )
 
 
-def _profile_target(y: np.ndarray, profile: DataProfile) -> None:
-    task = detect_task(y)
+def _profile_target(y: np.ndarray, profile: DataProfile, task: Optional[TaskInfo]) -> None:
+    if task is None:
+        task = detect_task(y)
     profile.task = task
     y_enc = task.encode_y(y)
 
@@ -232,8 +220,9 @@ def _profile_target(y: np.ndarray, profile: DataProfile) -> None:
         profile.target_skewed = bool(y_enc.min() >= 0 and _skewness(y_enc) > SKEW_THRESHOLD)
 
 
-def inspect_data(X, types: List[str], y: Optional[np.ndarray] = None) -> DataProfile:
-    """Analyse X (et y si fourni) et renvoie un DataProfile."""
+def inspect_data(X, types: List[str], y: Optional[np.ndarray] = None,
+                 task: Optional[TaskInfo] = None) -> DataProfile:
+    """Analyse X (et y) et renvoie un DataProfile ; `task` évite de redétecter la tâche."""
     is_sparse = sp.issparse(X)
     profile = DataProfile(
         n_samples=X.shape[0], n_features=X.shape[1], is_sparse=is_sparse, density=1.0,
@@ -243,5 +232,5 @@ def inspect_data(X, types: List[str], y: Optional[np.ndarray] = None) -> DataPro
     else:
         _profile_dense(X, types, profile)
     if y is not None:
-        _profile_target(y, profile)
+        _profile_target(y, profile, task)
     return profile

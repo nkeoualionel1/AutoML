@@ -19,6 +19,7 @@ dependencies = [
     "scipy",
     "scikit-learn",
     "optuna",
+    "threadpoolctl",
     "joblib",
     "tqdm"
 ]

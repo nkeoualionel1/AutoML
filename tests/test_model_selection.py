@@ -26,7 +26,7 @@ from sklearn.linear_model import LogisticRegression
 from automl import AutoML
 from automl.inspection import detect_task, inspect_data
 from automl.models import Candidate, DataShape, forest_cost, get_candidates, rows_within
-from automl.selection import AveragingEnsemble
+from automl.selection import AveragingEnsemble, Evaluator, Result, greedy_ensemble
 
 
 def _medium_binary(tmp_path, write_dataset, dense_lines):
@@ -116,3 +116,38 @@ def test_averaging_ensemble_returns_class_indices():
     pred = ens.predict(X)
     assert pred.shape == (300,) and set(np.unique(pred)) <= {0, 1, 2}
     assert np.mean(pred == y) > 0.8
+
+
+def _fake_result(name, soft):
+    """Un résultat d'évaluation réduit à ce que la sélection d'ensemble utilise."""
+    return Result(name, None, {}, len(soft), 0.0, {}, soft)
+
+
+def test_greedy_ensemble_skips_weak_model_and_combines_complementary_ones():
+    # Régression : la note est le R², et l'ensemble moyenne les prédictions
+    task = detect_task(np.linspace(0, 1, 200))
+    y = np.random.RandomState(0).randn(200)
+    ev = Evaluator(task, np.zeros((10, 1)), np.zeros(10), np.zeros((200, 1)), y, use_cv=False)
+    noise = np.random.RandomState(1).randn(2, 200)
+
+    # Un bon modèle et un modèle au hasard : le second n'aide pas, il n'entre pas
+    good, weak = _fake_result("good", y + 0.3 * noise[0]), _fake_result("weak", noise[1])
+    _, members, weights, _ = greedy_ensemble(ev, [good, weak], rounds=10)
+    assert [m.name for m in members] == ["good"]
+
+    # Deux modèles aux erreurs opposées : leur moyenne est parfaite, ils sont combinés
+    a, b = _fake_result("a", y + noise[0]), _fake_result("b", y - noise[0])
+    score, members, weights, _ = greedy_ensemble(ev, [a, b], rounds=10)
+    assert {m.name for m in members} == {"a", "b"} and weights == [1, 1]
+    assert score > 0.999
+
+
+def test_weighted_ensemble_follows_weights():
+    rng = np.random.RandomState(0)
+    X = rng.randn(300, 4)
+    y = (X[:, 0] > 0).astype(int)
+    task = detect_task(y)
+    good = LogisticRegression().fit(X, y)
+    inverted = LogisticRegression().fit(X, 1 - y)  # se trompe toujours
+    ens = AveragingEnsemble([good, inverted], task, weights=[3, 1])
+    assert np.mean(ens.predict(X) == y) > 0.9  # le modèle de poids 3 l'emporte
