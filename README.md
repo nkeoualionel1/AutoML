@@ -45,7 +45,7 @@ Ressources lues à chaque `fit` (variables d'environnement imposées par le suje
 | Valeur | Fichier et ligne | Rôle |
 | --- | --- | --- |
 | 600 s | [automl/config.py, ligne 65](automl/config.py#L65) | budget par défaut, utilisé **seulement si** `AUTOML_TIME_BUDGET` n'est pas définie |
-| 45 % / 65 % / 80 % | [automl/\_\_init\_\_.py, lignes 27-29](automl/__init__.py#L27-L29) (`SCREEN_SHARE`, `HPO_SHARE`, `FINAL_SHARE`) | coût estimé cumulé autorisé après chaque phase : candidats par défaut / + essais Optuna / + réentraînement final ; le reste couvre le chargement, le prétraitement et la marge |
+| 45 % / 65 % / 80 % | [automl/search.py, lignes 34-36](automl/search.py#L34-L36) (`SCREEN_SHARE`, `HPO_SHARE`, `FINAL_SHARE`) | coût estimé cumulé autorisé après chaque phase : candidats par défaut / + essais Optuna / + réentraînement final ; le reste couvre le chargement, le prétraitement et la marge |
 | 120 s | [scripts/evaluate_models.py, ligne 39](scripts/evaluate_models.py#L39) | budget par défaut du script d'évaluation (option `--budget`) |
 | 8 s | [tests/test_automl_contract.py, ligne 27](tests/test_automl_contract.py#L27) | budget des tests du contrat (petits jeux, pour que les tests restent rapides) |
 | 15 s / 60 s | [tests/test_model_selection.py, lignes 42 et 61](tests/test_model_selection.py#L42) | budget du test « `fit` respecte le budget » / du test « Optuna respecte `AUTOML_N_TRIALS` » |
@@ -194,6 +194,7 @@ Pour chaque jeu, le script affiche le profil détecté (tâche, types de colonne
 python scripts/evaluate_models.py --budget 60                                   # les 6 jeux, 60 s chacun
 python scripts/evaluate_models.py data_E --budget 60                            # un seul jeu
 python scripts/evaluate_models.py --budget 300 --csv benchmarks/mon_essai.csv   # + sauvegarde CSV
+python scripts/evaluate_models.py --budget 60 --csv                            # CSV au nom automatique dans benchmarks/
 ```
 
 Options : `--budget` (secondes par jeu, défaut 120), `--n-jobs` (cœurs, défaut 2), `--folder` (défaut `dataset`, ou `/info/corpus/ChallengeMachineLearning` sur Skinner). Le nombre d'essais Optuna se règle avec la variable `AUTOML_N_TRIALS` (défaut 20). Comptez au plus le budget × le nombre de jeux : 6 minutes pour les 6 jeux à 60 s.
@@ -202,21 +203,20 @@ Exemple de sortie réelle pour `data_E` (budget 60 s, 2 cœurs) :
 
 ```text
 === data_E === (budget 60 s, 2 cœurs)
-  Tâche : binary
-  modèle                                                                 score valid    durée  estimée   lignes
-  logistic_regression                                                         0.5562     0.1s     0.3s     2355
-  random_forest                                                               0.7388     5.3s     4.9s     2355
-  hist_gradient_boosting                                                      0.8194     1.8s     8.3s     2355
-  hist_gradient_boosting (optuna #0)                                          0.8150     4.4s    15.9s     2355
-  hist_gradient_boosting (optuna #1)                                          0.8344     5.9s     6.7s     2355  <- retenu
-  ensemble(hist_gradient_boosting + random_forest)                            0.8301     0.0s     0.0s     2355
-  ensemble(hist_gradient_boosting + random_forest + logistic_regression)      0.7684     0.0s     0.0s     2355
-  Test interne du modèle retenu : score 0.8630  (accuracy=0.8631, balanced_accuracy=0.8630, f1_macro=0.8630)
-  fit total : 22.3 s
+  Tâche : binary   (validation simple)
+  modèle                                                                   score valid   durée  lignes
+  logistic_regression                                                           0.5562    0.1s    2355
+  random_forest                                                                 0.7388    5.0s    2355
+  hist_gradient_boosting                                                        0.8194    3.4s    2355
+  hist_gradient_boosting (optuna #0)                                            0.8150    6.1s    2355
+  hist_gradient_boosting (optuna #1)                                            0.8344    8.8s    2355
+  ensemble(hist_gradient_boosting (optuna #1) x3 + hist_gradient_boosting)      0.8428    0.0s    2355  <- retenu
+  Test interne du modèle retenu : score 0.8503  (accuracy=0.8503 ; bal_acc=0.8502 ; precision=0.8511 ; rappel=0.8502 ; f1=0.8502)
+  fit total : 25.4 s
 
 ============================================================
 RÉSUMÉ (modèle retenu par jeu)
-  data_E   binary               hist_gradient_boosting (optuna #1) valid=0.8344 test=0.8630
+  data_E   binary             valid=0.8428 test=0.8503  ensemble(hist_gradient_boosting (optuna #1) x3 + hist_gradient_boosting)
 ```
 
 ### Étape 8 – Lire les métriques
@@ -227,7 +227,7 @@ RÉSUMÉ (modèle retenu par jeu)
 | --- | --- |
 | `logistic_regression`, `random_forest`, `hist_gradient_boosting` | phase 1 : chaque modèle avec ses réglages par défaut |
 | `... (optuna #N)` | phase 2 : l'essai n° N d'Optuna sur l'un des 2 meilleurs modèles |
-| `ensemble(... + ...)` | phase 3 : moyenne des 2 ou 3 meilleurs modèles (durée 0 : noté sans réentraîner) |
+| `ensemble(... + ...)` | phase 3 : ensemble choisi par sélection gloutonne ; `x3` = le modèle compte 3 fois dans la moyenne (durée 0 : noté sans réentraîner) |
 | `<- retenu` | le gagnant, réentraîné ensuite sur train + valid si le budget le permet |
 
 **Les colonnes :**
@@ -235,18 +235,27 @@ RÉSUMÉ (modèle retenu par jeu)
 | Colonne | Signification |
 | --- | --- |
 | `score valid` | score principal sur la **validation** (ou en validation croisée sur les petits jeux) : c'est lui qui sert à choisir le modèle |
-| `durée` / `estimée` | temps d'entraînement réel / estimé à l'avance par la formule de coût du modèle |
+| `durée` | temps réel de l'évaluation du modèle |
 | `lignes` | nombre de lignes utilisées (moins que le total si le modèle est trop coûteux pour le budget) |
-| `Test interne` | score du modèle retenu sur une partie **jamais utilisée pour choisir** : c'est l'estimation honnête de la performance attendue sur le leaderboard |
+| `Test interne` | score du modèle retenu sur une partie **jamais utilisée pour choisir** (l'estimation honnête de la performance), suivi entre parenthèses de ses métriques détaillées |
 | `fit total` | durée totale de `fit`, qui doit rester sous le budget |
 
 **Le score principal** (plus grand = meilleur) dépend de la tâche, voir [automl/metrics.py](automl/metrics.py) :
 
 | Tâche | Score principal | Métriques détaillées |
 | --- | --- | --- |
-| binaire, multiclasse | moyenne de l'accuracy et du F1 macro | accuracy, balanced_accuracy, f1_macro |
-| multi-label | moyenne du F1 macro et de l'accuracy par label | subset_accuracy, label_accuracy, f1_macro |
-| régression | R² | r2, rmse, mae |
+| binaire, multiclasse | moyenne de l'accuracy et du F1 macro | accuracy, balanced_accuracy, precision_macro, recall_macro, f1_macro |
+| multi-label | moyenne du F1 macro et de l'accuracy par label | subset_accuracy, label_accuracy, precision_macro, recall_macro, f1_macro |
+| régression | R² | r2, mse, rmse, mae, rse |
+
+- `precision_macro` / `recall_macro` / `f1_macro` : précision, rappel et F1 calculés pour chaque classe (ou chaque label), puis moyennés sans pondération. Une classe rare compte donc autant qu'une classe fréquente.
+- `mse` : erreur quadratique moyenne. `rmse` = √mse et `mae` = erreur absolue moyenne, toutes deux dans l'unité de la cible.
+- `rse` : erreur quadratique relative, soit mse / variance de la cible (= 1 − R²). 0 = parfait, 1 = pas mieux que prédire la moyenne. Pour ces quatre erreurs, plus bas = mieux.
+
+**`valid_score` ou `test_score` ?**
+
+- `valid_score` est mesuré sur la validation. Il sert à **choisir** le modèle (et à régler Optuna et l'ensemble), donc il est un peu optimiste. Chaque modèle essayé en a un.
+- `test_score` est mesuré sur le test interne (des données mises de côté et jamais utilisées pour choisir). C'est l'estimation **honnête** de la performance sur le leaderboard. Seul le modèle retenu en a un.
 
 Les mêmes métriques s'obtiennent directement avec l'interface du sujet :
 
@@ -262,22 +271,26 @@ automl.eval()
   valid_score                  0.8344
   valid_accuracy               0.8344
   valid_balanced_accuracy      0.8343
+  valid_precision_macro        ...
+  valid_recall_macro           ...
   valid_f1_macro               0.8344
   test_score                   0.8630
   test_accuracy                0.8631
   test_balanced_accuracy       0.8630
+  test_precision_macro         ...
+  test_recall_macro            ...
   test_f1_macro                0.8630
   model                        hist_gradient_boosting (optuna #1)
   validation                   simple
 ```
 
-Les clés `valid_*` correspondent au score de choix, les clés `test_*` au test interne. `validation` indique `simple` ou `croisée (5 plis)`.
+Les clés `valid_*` sont les métriques de validation qui servent au choix, les clés `test_*` celles du test interne. `validation` indique `simple` ou `croisée (5 plis)`.
 
 Dans un notebook, on peut aussi explorer le détail :
 
 ```python
 m = automl.AutoML().fit("../dataset/data_E")
-m.leaderboard       # une ligne par modèle essayé : model, rows, estimated_s, duration_s, score…
+m.leaderboard       # une ligne par modèle essayé : model, rows, estimated_s, duration_s, score et métriques détaillées
 m.profile.summary() # ce que l'inspection a détecté
 ```
 
@@ -287,14 +300,20 @@ Les notebooks [04_steps_1_2_robustness.ipynb](notebooks/04_steps_1_2_robustness.
 
 Après une modification du code (nouveau modèle, autres réglages…), relancez l'étape 7 avec `--csv`, puis comparez le nouveau CSV aux références de [benchmarks/](benchmarks/) obtenues **avec le même budget** :
 
-| Fichier | Contenu |
-| --- | --- |
-| [step3_reference.csv](benchmarks/step3_reference.csv) | étape 3, avant la correction du budget |
-| [step3_deterministic_budget.csv](benchmarks/step3_deterministic_budget.csv) | étape 3 corrigée (60 s) |
-| [step4_optuna_ensemble_60s.csv](benchmarks/step4_optuna_ensemble_60s.csv) | version actuelle, avec Optuna et ensembling (60 s) |
-| [step4_optuna_ensemble_300s.csv](benchmarks/step4_optuna_ensemble_300s.csv) | version actuelle (300 s) |
+Avec `--csv mon_essai.csv`, le script écrit **un seul fichier**, avec une ligne par modèle essayé et 8 colonnes :
 
-Une modification n'est gardée que si le **test interne** (`selected_test_score`) progresse, si le budget reste respecté et si `pytest` reste entièrement vert.
+| Colonne | Contenu |
+| --- | --- |
+| `dataset`, `task` | le jeu et la tâche détectée |
+| `model` | le modèle essayé (par défaut, `optuna #N` ou `ensemble(...)`) |
+| `selected` | `True` pour le modèle retenu, une seule fois par jeu |
+| `valid_score` | le score qui a servi à choisir |
+| `test_score` | le score honnête sur le test interne, rempli **seulement** pour le modèle retenu |
+| `duration_s`, `rows` | la durée et le nombre de lignes de l'entraînement |
+
+Pour ne voir que le modèle retenu de chaque jeu, filtrez sur `selected = True`. Résultats de référence actuels : [results_120s_20261220_0828.csv](benchmarks/results_120s_20261220_0828.csv) (budget 120 s).
+
+Une modification n'est gardée que si le **test interne** (`test_score`) progresse, si le budget reste respecté et si `pytest` reste entièrement vert.
 
 ### Résumé des commandes
 
@@ -416,7 +435,7 @@ Résultat sur les 6 jeux (partie train) :
   - Avant : `fit` dépassait le budget (112 s pour 60 s sur `data_A`) et pouvait choisir un modèle différent d'une exécution à l'autre.
   - Après : le budget est respecté sur les 6 jeux, et deux exécutions donnent exactement les mêmes choix et les mêmes prédictions (vérifié par `tests/test_model_selection.py`).
 
-**Résultats actuels** (budget 60 s choisi pour les tests, et non imposé par le sujet ; 2 cœurs ; [benchmarks/step3_deterministic_budget.csv](benchmarks/step3_deterministic_budget.csv)) :
+**Résultats actuels** (budget 60 s choisi pour les tests, et non imposé par le sujet ; 2 cœurs ; ancien fichier `benchmarks/step3_deterministic_budget.csv`, retiré du dossier mais consultable dans l'historique git) :
 
 | Jeu | Tâche | Modèle retenu | Score valid | Test interne | Baseline (notebook 02) | `fit` |
 | --- | --- | --- | ---: | ---: | --- | ---: |
@@ -442,7 +461,7 @@ Résultat sur les 6 jeux (partie train) :
 | --- | --- | --- |
 | 1. Candidats | chaque modèle avec ses réglages par défaut | 45 % |
 | 2. Optuna | les 2 meilleurs modèles sont optimisés, au plus `AUTOML_N_TRIALS` essais au total | 65 % |
-| 3. Ensembling | moyenne des probabilités (ou des prédictions en régression) des 2 ou 3 meilleurs modèles différents ; gardée seulement si elle bat le meilleur modèle seul | aucun entraînement en plus |
+| 3. Ensembling | sélection gloutonne (Caruana et al., 2004) : on ajoute un à un, jusqu'à 10 fois, le modèle qui fait le plus monter la note de la moyenne des probabilités (ou des prédictions en régression) ; un modèle peut revenir plusieurs fois et pèse alors plus lourd, un modèle faible n'entre que s'il aide ; gardé seulement s'il bat le meilleur modèle seul | aucun entraînement en plus |
 | 4. Modèle final | le gagnant est réentraîné sur train + valid, puis noté sur le test interne | 80 % |
 
 - **Gains rapides** :
@@ -452,7 +471,7 @@ Résultat sur les 6 jeux (partie train) :
 - **Reproductibilité conservée** : avant chaque essai Optuna, son coût estimé est comparé au budget restant. Ce n'est pas le chronomètre qui décide, donc deux exécutions font les mêmes essais (`TPESampler(seed=42)`).
 - **Espaces de recherche** : `C` (logistique, LinearSVC), `alpha` (Ridge, Naive Bayes), nombre d'arbres, `max_features` et `min_samples_leaf` (forêt), `learning_rate`, `max_leaf_nodes`, `min_samples_leaf` et `l2_regularization` (HistGradientBoosting).
 
-**Résultats** (2 cœurs, 20 essais Optuna ; [benchmarks/step4_optuna_ensemble_60s.csv](benchmarks/step4_optuna_ensemble_60s.csv) et [benchmarks/step4_optuna_ensemble_300s.csv](benchmarks/step4_optuna_ensemble_300s.csv)) :
+**Résultats** (2 cœurs, 20 essais Optuna ; anciens fichiers `benchmarks/step4_optuna_ensemble_60s.csv` et `_300s.csv`, retirés du dossier mais consultables dans l'historique git) :
 
 | Jeu | Étape 3, 60 s (valid / test) | Étape 4-5, 60 s (valid / test) | Étape 4-5, 300 s (valid / test) | Modèle retenu à 300 s | `fit` à 300 s |
 | --- | --- | --- | --- | --- | ---: |
@@ -473,7 +492,7 @@ Résultat sur les 6 jeux (partie train) :
 ### Structure du dépôt
 
 ```text
-automl/        package installé par pip : config, data, inspection, preprocessing, models, selection, metrics
+automl/        package installé par pip : config, data, inspection, preprocessing, models, selection, search, metrics
 tests/         tests pytest (un fichier par module)
 scripts/       outils : installation, génération de jeux de test, vérifications, évaluation
 notebooks/     01 exploration, 02 baseline, 03 à 05 visualisation des étapes 1 à 3

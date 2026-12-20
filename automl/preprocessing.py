@@ -1,8 +1,4 @@
-"""Étape 2 : prétraitement et feature engineering.
-
-Le préprocesseur est construit à partir du DataProfile (étape 1) et ne doit
-être ajusté que sur le train pour éviter toute fuite de données.
-"""
+"""Étape 2 : prétraitement construit depuis le DataProfile, ajusté sur le train seulement (pas de fuite)."""
 
 from typing import Optional
 
@@ -126,8 +122,7 @@ def build_preprocessor(profile: DataProfile, max_features: Optional[int] = None)
             ("drop_constant", VarianceThreshold(0.0)),
         ]
 
-    # Sélection de variables (filtre univarié) pour les jeux denses très larges.
-    # Elle n'est possible qu'avec une cible 1-D (pas en multi-label).
+    # Jeux denses très larges : on garde les meilleures variables (cible 1-D seulement)
     if max_features is None and not profile.is_sparse:
         max_features = MAX_DENSE_FEATURES
     task = profile.task.task if profile.task is not None else None

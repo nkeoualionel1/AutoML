@@ -16,3 +16,16 @@ def test_resources_read_at_fit_time(monkeypatch):
     monkeypatch.setenv("AUTOML_TIME_BUDGET", "45")
     cfg = ResourceConfig.from_env()
     assert cfg.n_jobs == 1 and cfg.time_budget == 45.0
+
+
+def test_native_threads_limits_openmp_after_import():
+    # AUTOML_N_JOBS peut être fixé après `import automl` : la limite doit quand même
+    # s'appliquer à OpenMP (HistGradientBoosting), puis être levée en sortant du bloc
+    from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
+
+    from automl.config import native_threads
+
+    before = _openmp_effective_n_threads()
+    with native_threads(1):
+        assert _openmp_effective_n_threads() == 1
+    assert _openmp_effective_n_threads() == before

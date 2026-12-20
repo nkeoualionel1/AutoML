@@ -1,11 +1,4 @@
-"""Paramètres globaux, ressources imposées par le challenge et reproductibilité.
-
-Variables d'environnement lues au moment de `fit` (pas à l'import, pour que
-l'évaluateur puisse les fixer à tout moment) :
-- AUTOML_TIME_BUDGET : temps maximal (secondes) pour un appel à `fit`
-- AUTOML_N_JOBS      : nombre de cœurs autorisés (jamais -1)
-- AUTOML_N_TRIALS    : nombre maximal d'essais d'optimisation
-"""
+"""Ressources du challenge (AUTOML_TIME_BUDGET, AUTOML_N_JOBS, AUTOML_N_TRIALS, lues au fit) et reproductibilité."""
 
 import os
 import random
@@ -13,6 +6,7 @@ import time
 from dataclasses import dataclass
 
 import numpy as np
+from threadpoolctl import threadpool_limits
 
 # Graine unique utilisée partout pour garantir la reproductibilité
 RANDOM_STATE = 42
@@ -32,15 +26,9 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def limit_native_threads(n_jobs: int) -> None:
-    """Limite les threads OpenMP / BLAS à `n_jobs`.
-
-    HistGradientBoosting n'a pas de paramètre n_jobs : sans cette limite il
-    utilise tous les cœurs de la machine, ce qui viole AUTOML_N_JOBS. Une valeur
-    déjà fixée par l'utilisateur ou le cluster est conservée.
-    """
-    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ.setdefault(var, str(max(1, n_jobs)))
+def native_threads(n_jobs: int) -> threadpool_limits:
+    """Limite OpenMP / BLAS à n_jobs dans un bloc `with` (marche même si AUTOML_N_JOBS est fixé après l'import)."""
+    return threadpool_limits(limits=max(1, n_jobs))
 
 
 def set_seed(seed: int = RANDOM_STATE) -> int:

@@ -1,11 +1,4 @@
-"""Chargement des jeux de données et découpage train/valid/test.
-
-Le chargement doit survivre aux pièges d'un jeu de test secret : jetons `?`,
-texte dans une colonne, indices creux 0-based ou hors bornes, nombre de colonnes
-différent du train. Les informations apprises au `fit` (largeur, décalage des
-indices creux, encodage du texte) sont gardées dans `FeatureMeta` et réutilisées
-au `predict`, pour que le test soit lu exactement comme le train.
-"""
+"""Chargement robuste des jeux (`?`, texte, indices creux, largeur) et découpage train / valid / test."""
 
 import glob
 import os
@@ -146,11 +139,7 @@ def load_solution(path: str) -> np.ndarray:
 
 
 def load_dataset(folder: str, meta: Optional[FeatureMeta] = None) -> Dataset:
-    """Charge `<nom>.data`, `<nom>.type` et, s'il existe, `<nom>.solution`.
-
-    `meta` (issu du train) est passé au moment du `predict` pour relire le test
-    avec la même largeur, le même décalage creux et le même codage du texte.
-    """
+    """Charge .data, .type et .solution ; `meta` (du train) sert à relire le test à l'identique."""
     data_path = _find_file(folder, "data")
     name = os.path.splitext(os.path.basename(data_path))[0]
     types = load_types(_find_file(folder, "type", required=False))
@@ -172,6 +161,10 @@ def load_dataset(folder: str, meta: Optional[FeatureMeta] = None) -> Dataset:
 
     if len(types) != X.shape[1]:
         types = (types + ["Numerical"] * X.shape[1])[: X.shape[1]]
+    if not sparse:
+        # Colonne texte codée 0, 1, 2… : ces codes ne sont pas des quantités, donc catégorielle
+        for j in new_meta.string_encoders:
+            types[j] = "Categorical"
 
     sol_path = _find_file(folder, "solution", required=False)
     y = load_solution(sol_path) if sol_path is not None else None
@@ -179,12 +172,7 @@ def load_dataset(folder: str, meta: Optional[FeatureMeta] = None) -> Dataset:
 
 
 def adaptive_split_sizes(n_samples: int) -> Tuple[float, float]:
-    """Parts (validation, test) selon la taille N du jeu.
-
-    Petit jeu : on garde une validation assez grande pour que son score soit
-    stable. Grand jeu : quelques milliers de lignes suffisent, le reste sert à
-    l'entraînement.
-    """
+    """Parts (validation, test) selon la taille du jeu : plus grande validation pour un petit jeu."""
     if n_samples < 2000:
         valid, test = 0.20, 0.10
     elif n_samples < 10000:

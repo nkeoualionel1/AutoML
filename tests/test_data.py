@@ -32,6 +32,16 @@ def test_dense_text_tokens_and_column_alignment(tmp_path, write_dataset):
     assert te.X[1, 0] == ds.X[1, 0]  # "bleu" a le même code qu'au train
 
 
+def test_text_column_is_treated_as_categorical(tmp_path, write_dataset):
+    # Le fichier .type déclare tout en numérique, mais la colonne 0 contient du texte
+    train = write_dataset(
+        tmp_path / "tr", "d", ["rouge 1.5", "bleu 2", "vert 0.5"],
+        ["Numerical", "Numerical"], ["0", "1", "0"],
+    )
+    ds = load_dataset(train)
+    assert ds.types == ["Categorical", "Numerical"]
+
+
 def test_sparse_zero_based_out_of_bounds_and_empty_line(tmp_path, write_dataset):
     train = write_dataset(tmp_path / "tr", "s", ["0:1 2:3", "1:2"], ["Numerical"] * 3, ["0", "1"])
     ds = load_dataset(train)

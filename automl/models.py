@@ -1,19 +1,4 @@
-"""Étapes 3 et 4 : modèles candidats, leurs hyperparamètres et leur coût estimé.
-
-Chaque candidat fournit :
-- des réglages par défaut (essayés en premier) ;
-- un espace de recherche pour Optuna (`space`) ;
-- une formule de coût estimé, qui ne dépend que de la taille des données et des
-  réglages : c'est elle qui permet de planifier l'entraînement dans le budget
-  temps de façon reproductible.
-
-Les « gains rapides » sont appliqués ici selon le profil des données :
-- quand les classes sont déséquilibrées, Optuna essaie aussi
-  `class_weight="balanced"` (c'est la validation qui décide : sur data_A,
-  l'imposer faisait perdre 7 points à la régression logistique) ;
-- transformation log de la cible (`TransformedTargetRegressor`) quand une cible
-  de régression positive est asymétrique.
-"""
+"""Étapes 3-4 : modèles candidats, réglages par défaut, espaces Optuna et coût estimé de chacun."""
 
 import inspect
 import math
@@ -58,9 +43,7 @@ class DataShape:
     n_jobs: int
 
 
-# Coût estimé (secondes) = constante x « unités de travail ». Constantes mesurées
-# sur les 6 jeux (PC portable, 2 cœurs), puis multipliées par SAFETY : il vaut
-# mieux surestimer (un modèle de moins) que dépasser le budget.
+# Coût (s) = constante mesurée (PC portable, 2 cœurs) x unités de travail x SAFETY (mieux vaut surestimer)
 SAFETY = 1.5
 OVERHEAD = 0.05
 
@@ -68,12 +51,7 @@ CostFn = Callable[[DataShape, int, Params], float]
 
 
 def linear_cost(k_unit: float, per_class: bool = False) -> CostFn:
-    """Modèles linéaires : proportionnel à lignes x non-nuls x sorties.
-
-    `per_class` : le modèle entraîne un sous-modèle par classe (un-contre-tous,
-    comme LinearSVC). La régression logistique traite toutes les classes d'un coup.
-    Un C élevé (peu de régularisation) demande plus d'itérations au solveur.
-    """
+    """Coût d'un modèle linéaire : lignes x non-nuls x sorties (x classes si un-contre-tous, plus si C élevé)."""
     def cost(s: DataShape, n: int, p: Params) -> float:
         k = s.n_outputs * (s.n_classes if per_class else 1)
         iterations = 1.0 + max(0.0, math.log10(p.get("C", 1.0)))
@@ -89,11 +67,7 @@ def forest_cost(s: DataShape, n: int, p: Params) -> float:
 
 
 def boosting_cost(s: DataShape, n: int, p: Params) -> float:
-    """HistGradientBoosting : itérations x arbres par itération x lignes x colonnes.
-
-    Un arbre par classe à chaque itération, et un modèle par sortie en multi-label.
-    Plus de feuilles par arbre = un peu plus de calcul.
-    """
+    """Coût de HistGradientBoosting : itérations x classes x sorties x lignes x colonnes."""
     leaves = math.sqrt(p.get("max_leaf_nodes", 31) / 31)
     return SAFETY * (OVERHEAD + 6e-8 * p["max_iter"] * s.n_classes * s.n_outputs
                      * n * s.d * leaves / s.n_jobs)
@@ -120,14 +94,7 @@ def no_space(trial, shape: DataShape) -> Params:
 
 @dataclass
 class Candidate:
-    """Un modèle candidat.
-
-    - `factory(params)` construit le modèle scikit-learn de base ;
-    - `defaults` : réglages essayés en premier ;
-    - `space(trial, shape)` : réglages proposés par Optuna ;
-    - `cost(shape, n, params)` : durée d'entraînement estimée sur n lignes ;
-    - `has_proba` : le modèle donne des probabilités (utile pour l'ensembling).
-    """
+    """Un modèle candidat : constructeur, réglages par défaut, espace Optuna, coût estimé, probabilités ou non."""
 
     name: str
     factory: Callable[[Params], Any]
@@ -160,11 +127,7 @@ def data_shape(X, task_info, n_jobs: int) -> DataShape:
 
 
 def rows_within(cost: Callable[[int], float], n_max: int, seconds: float, n_min: int) -> int:
-    """Plus grand nombre de lignes (<= n_max) dont le coût estimé `cost(n)` tient en `seconds`.
-
-    Renvoie 0 si même `n_min` lignes ne tiennent pas. Le résultat ne dépend que de
-    la taille des données et du budget : il est identique d'une exécution à l'autre.
-    """
+    """Plus grand nombre de lignes (<= n_max) dont le coût estimé tient en `seconds`, 0 si même n_min ne tient pas."""
     if cost(n_max) <= seconds:
         return n_max
     lo, hi = min(n_min, n_max), n_max
@@ -176,9 +139,7 @@ def rows_within(cost: Callable[[int], float], n_max: int, seconds: float, n_min:
     return lo
 
 
-# ---------------------------------------------------------------------------
-# Espaces de recherche Optuna
-# ---------------------------------------------------------------------------
+# --- Espaces de recherche Optuna ---
 
 def _space_C(low: float, high: float):
     return lambda trial, s: {"C": trial.suggest_float("C", low, high, log=True)}
@@ -213,13 +174,10 @@ def _space_boosting(trial, s: DataShape) -> Params:
     }
 
 
-# ---------------------------------------------------------------------------
-# Liste des candidats
-# ---------------------------------------------------------------------------
+# --- Liste des candidats ---
 
 def _task_wrapper(profile: DataProfile, native_multi_output: bool) -> Callable[[Any], Any]:
-    """Adapte un modèle mono-sortie aux tâches à plusieurs sorties, et applique
-    la transformation log quand la cible de régression est asymétrique."""
+    """Adapte le modèle aux sorties multiples et apprend en log une cible de régression asymétrique."""
     task = profile.task.task
 
     def wrap(model):
@@ -245,11 +203,7 @@ def _with_class_weight(space):
 
 
 def get_candidates(profile: DataProfile, n_jobs: int) -> List[Candidate]:
-    """Liste des modèles à essayer, du moins coûteux au plus coûteux.
-
-    Le premier modèle est toujours entraîné : il doit être rapide pour que `fit`
-    ne dépasse jamais le budget, même sur un très gros jeu.
-    """
+    """Modèles à essayer, du moins au plus coûteux (le premier, toujours entraîné, doit être rapide)."""
     rs = RANDOM_STATE
     wrap = _task_wrapper(profile, native_multi_output=False)
     wrap_native = _task_wrapper(profile, native_multi_output=True)

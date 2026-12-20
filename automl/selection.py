@@ -1,20 +1,4 @@
-"""Évaluation des modèles (validation simple ou croisée) et ensembling.
-
-Le même évaluateur sert aux trois phases du choix du modèle : comparaison des
-candidats, optimisation Optuna et ensembling. Les scores sont donc comparables
-entre eux.
-
-- **Grand jeu** : on entraîne sur le train et on note sur la validation.
-- **Petit jeu** (<= CV_MAX_ROWS lignes train + valid) : validation croisée en
-  CV_FOLDS plis sur train + valid. Avec ~500 lignes de validation, un score
-  simple varie de plusieurs points selon le hasard du découpage : la moyenne
-  sur 5 plis est bien plus fiable pour départager deux modèles proches.
-
-Pour l'ensembling, l'évaluateur garde les « prédictions douces » de chaque
-modèle (probabilités, ou valeurs en régression) sur les lignes de validation
-(ou hors-pli en validation croisée) : un ensemble se note alors en moyennant
-ces prédictions, sans réentraîner aucun modèle.
-"""
+"""Évaluation des modèles (validation simple, ou croisée pour un petit jeu) et ensembling sur prédictions douces."""
 
 from dataclasses import dataclass
 from typing import Any, List, Optional
@@ -42,13 +26,7 @@ def _n_classes(task: TaskInfo) -> int:
 
 
 def soft_predict(model, X, task: TaskInfo) -> Optional[np.ndarray]:
-    """Prédictions « douces » d'un modèle entraîné, alignées sur toutes les classes.
-
-    - binaire / multiclasse : probabilités (n, K) ;
-    - multi-label : probabilité de chaque label à 1, (n, L) ;
-    - régression : les prédictions elles-mêmes.
-    Renvoie None si le modèle ne donne pas de probabilités (LinearSVC).
-    """
+    """Probabilités (ou valeurs en régression) d'un modèle entraîné, None s'il n'en donne pas."""
     t = task.task
     if t in (BINARY, MULTICLASS, MULTICLASS_ONEHOT):
         if not hasattr(model, "predict_proba"):
@@ -84,8 +62,7 @@ def evaluation_cost(cand: Candidate, shape: DataShape, rows: int, params: Params
 
 
 def choose_cv(candidates: List[Candidate], shape: DataShape, n_all: int, seconds: float) -> bool:
-    """Validation croisée seulement pour un petit jeu, et si tous les candidats y tiennent
-    dans `seconds` (estimation) : sinon la validation simple permet d'essayer plus de modèles."""
+    """Validation croisée si le jeu est petit et que tous les candidats y tiennent dans le budget."""
     if n_all > CV_MAX_ROWS:
         return False
     return sum(evaluation_cost(c, shape, n_all, None, True) for c in candidates) <= seconds
@@ -164,18 +141,40 @@ class Evaluator:
         metrics = all_metrics(task, self.y_valid, hard)
         return Result(cand.name, cand, params, rows, metrics["score"], metrics, soft, model=model)
 
-    def score_ensemble(self, members: List[Result]) -> dict:
-        """Note la moyenne des prédictions douces de plusieurs modèles, sans réentraîner."""
-        soft = np.mean([m.soft for m in members], axis=0)
+    def score_soft(self, soft: np.ndarray) -> dict:
+        """Note des prédictions douces (par exemple une moyenne de plusieurs modèles)."""
         return all_metrics(self.task.task, self.y_eval, hard_from_soft(soft, self.task))
 
 
-class AveragingEnsemble:
-    """Ensemble final : moyenne des probabilités (ou des prédictions en régression)."""
+def greedy_ensemble(ev: Evaluator, pool: List[Result], rounds: int):
+    """Ensemble glouton (Caruana, 2004) : ajoute à chaque tour le modèle qui fait le plus monter la note."""
+    counts = [0] * len(pool)
+    total = None  # somme des prédictions douces des modèles choisis
+    best = None
+    for size in range(1, rounds + 1):
+        step = None
+        for i, r in enumerate(pool):
+            candidate = r.soft if total is None else total + r.soft
+            metrics = ev.score_soft(candidate / size)
+            if step is None or metrics["score"] > step[1]["score"]:
+                step = (i, metrics)
+        i, metrics = step
+        counts[i] += 1
+        total = pool[i].soft.copy() if total is None else total + pool[i].soft
+        # On ne garde un ensemble plus grand que s'il est strictement meilleur
+        if best is None or metrics["score"] > best[0]:
+            chosen = [k for k, c in enumerate(counts) if c > 0]
+            best = (metrics["score"], [pool[k] for k in chosen], [counts[k] for k in chosen], metrics)
+    return best
 
-    def __init__(self, models: List[Any], task: TaskInfo):
+
+class AveragingEnsemble:
+    """Ensemble final : moyenne pondérée des probabilités (ou des prédictions en régression)."""
+
+    def __init__(self, models: List[Any], task: TaskInfo, weights: Optional[List[float]] = None):
         self.models = models
         self.task = task
+        self.weights = weights
 
     def fit(self, X, y):
         for m in self.models:
@@ -183,5 +182,6 @@ class AveragingEnsemble:
         return self
 
     def predict(self, X):
-        soft = np.mean([soft_predict(m, X, self.task) for m in self.models], axis=0)
+        softs = [soft_predict(m, X, self.task) for m in self.models]
+        soft = np.average(softs, axis=0, weights=self.weights)
         return hard_from_soft(soft, self.task)
