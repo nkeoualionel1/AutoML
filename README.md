@@ -143,18 +143,7 @@ Résultat attendu : `(500,)`.
 
 ## 3. Comment ça marche
 
-```text
- dossier/<nom>.data  .type  .solution
-            │
- 1. Chargement           data.py           dense ou creux ; résiste aux pièges (?, inf, texte, colonnes en moins)
- 2. Détection + split    inspection.py     type de tâche ; découpage train / valid / test stratifié
- 3. Inspection           inspection.py     profil des colonnes, calculé SUR LE TRAIN uniquement
- 4. Prétraitement        preprocessing.py  imputation, log, mise à l'échelle, one-hot, TF-IDF
- 5. Candidats (45 %)     search.py         chaque modèle avec ses réglages par défaut
- 6. Optuna (65 %)        search.py         les 2 meilleurs modèles, au plus AUTOML_N_TRIALS essais
- 7. Ensemble             selection.py      sélection gloutonne, gardée si elle bat le meilleur modèle seul
- 8. Modèle final (80 %)  search.py         réentraîné sur train + valid, noté sur le test interne
-```
+![Pipeline AutoML](media/pipeline_automl.png)
 
 Les pourcentages sont la part du budget temps (en coût **estimé**) autorisée à la fin de chaque phase. Le reste couvre le chargement, le prétraitement et une marge.
 
@@ -197,7 +186,53 @@ Le sujet ne fixe **aucune valeur** : les budgets de 60 s et 120 s utilisés ici 
 
 ---
 
-## 4. Les données
+## 4. Démarche méthodologique et lien avec le cours
+
+Le projet est réalisé dans le cadre des modules *Méthodologie pour l'Intelligence Artificielle* et *Méthodes Classiques d'IA*. Chaque étape de la pipeline applique une notion vue en cours :
+
+### Inspection et analyse exploratoire (EDA)
+
+- **Tâche et cible** : détection automatique de la nature du problème. Au-delà de « binaire, multiclasse ou régression », la pipeline reconnaît aussi le multiclasse one-hot, le multi-label et la régression à plusieurs sorties (`inspection.py`).
+- **Typologie des variables** : colonnes numériques, catégorielles, binaires, constantes, et taux de valeurs manquantes.
+- **Contrôle de qualité** : variables asymétriques et déséquilibre des classes (*class imbalance*). L'exploration détaillée des 6 jeux est dans le notebook 01.
+
+### Prétraitement et ingénierie des données
+
+> *« 80 % de la réussite d'un projet ML repose sur la qualité et la préparation des données. »*
+
+- **Nettoyage et imputation** : médiane pour les numériques, valeur la plus fréquente pour les catégorielles, avec un indicateur « valeur manquante ». Tout est ajusté **sur le train seulement**, pour éviter la fuite de données (*data leakage*).
+- **Encodage et mise à l'échelle** : one-hot encoding des catégorielles, `StandardScaler` pour les numériques, `MaxAbsScaler` pour les données creuses (il préserve les zéros).
+- **Feature engineering** : transformation `log1p` des variables asymétriques, pondération TF-IDF des comptages de mots.
+- **Sélection de variables** : méthodes *Filter* (suppression des colonnes constantes, `SelectKBest` au-delà de 5 000 colonnes).
+
+### Sélection de modèles et optimisation des hyperparamètres (HPO)
+
+- **Algorithmes classiques** : régression logistique et Ridge, SVM linéaire, Naive Bayes, forêt aléatoire, gradient boosting. Tous viennent de scikit-learn, comme l'impose le sujet.
+- **Recherche d'hyperparamètres** : optimisation bayésienne avec Optuna (algorithme TPE), plus efficace qu'une *GridSearch* ou une *RandomSearch* quand le nombre d'essais est limité. Les réglages explorés (`C`, `alpha`, `min_samples_leaf`, `l2_regularization`…) contrôlent la régularisation, c'est-à-dire le **compromis biais-variance**.
+
+### Combinaison de modèles (ensembling)
+
+- **Sélection d'ensemble gloutonne** (Caruana, 2004), une forme de *blending* : à chaque tour, on ajoute le modèle qui fait le plus monter le score de validation, puis on moyenne les probabilités. L'ensemble n'est gardé que s'il bat le meilleur modèle seul.
+
+### Évaluation et validation statistique
+
+- **Protocole** : découpage train / valid / test **stratifié**, et **validation croisée stratifiée en 5 plis** (*Stratified K-Fold*) sur les petits jeux, pour une évaluation robuste sans surapprentissage. Le test interne n'est jamais utilisé pour choisir.
+- **Métriques adaptées** :
+  - *classification* : accuracy, accuracy équilibrée, précision, rappel et F1 macro ;
+  - *régression* : R², MSE, RMSE, MAE, RSE.
+
+### Ce qui n'a pas été retenu (pistes d'amélioration)
+
+| Notion du cours | Statut | Raison ou piste |
+| --- | --- | --- |
+| `RobustScaler` | non utilisé | l'imputation par la médiane et le `log1p` traitent déjà les valeurs extrêmes |
+| Sélection *Wrapper* / *Embedded* (Lasso), réduction de dimension (PCA) | non utilisées | coûteuses dans le budget temps ; piste pour les jeux très larges |
+| *Stacking* (un modèle qui apprend à combiner les autres) | non utilisé | la sélection gloutonne est plus simple et moins exposée au surapprentissage ; piste d'amélioration |
+| ROC-AUC | non calculée | piste : l'ajouter aux métriques de classification |
+
+---
+
+## 5. Les données
 
 | Jeu | Lignes | Variables | Tâche |
 | --- | ---: | ---: | --- |
@@ -210,7 +245,7 @@ Le sujet ne fixe **aucune valeur** : les budgets de 60 s et 120 s utilisés ici 
 
 ---
 
-## 5. Résultats
+## 6. Résultats
 
 Budget de 120 s par jeu, 2 cœurs. **Score du test interne**, c'est-à-dire sur des données jamais utilisées pour choisir le modèle :
 
@@ -229,7 +264,7 @@ Budget de 120 s par jeu, 2 cœurs. **Score du test interne**, c'est-à-dire sur 
 
 ---
 
-## 6. Lire le fichier CSV des résultats
+## 7. Lire le fichier CSV des résultats
 
 `python scripts/evaluate_models.py --csv` écrit **un seul fichier** dans `benchmarks/`, nommé `results_<budget>s_<date>_<heure>.csv`, avec **une ligne par modèle essayé** :
 
@@ -263,7 +298,7 @@ Lexique rapide des métriques :
 
 ---
 
-## 7. Respect du sujet
+## 8. Respect du sujet
 
 | Exigence | Comment | Vérifié par |
 | --- | --- | --- |
@@ -295,5 +330,15 @@ scripts/           installation, vérifications, évaluation
 notebooks/         01 exploration, 02 baseline, 03 à 05 visualisation des étapes
 benchmarks/        CSV produits par scripts/evaluate_models.py
 docs/              préparation de la soutenance et explications détaillées
+media/             schéma de la pipeline (pipeline_automl.png)
 dataset/           données du challenge (local, ignoré par git)
 ```
+
+---
+
+## 10. Livrables du projet
+
+1. **Code source AutoML** : la pipeline fonctionnelle et automatisée de ce dépôt.
+2. **Poster Crafted AutoML** : synthèse visuelle de la démarche méthodologique et des résultats. Le schéma [media/pipeline_automl.png](media/pipeline_automl.png) peut y être repris.
+3. **Soutenance orale** : présentation individuelle de 10 minutes. Le support de préparation est [docs/DEFENSE_PREPARATION.pdf](docs/DEFENSE_PREPARATION.pdf).
+
